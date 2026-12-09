@@ -443,12 +443,17 @@ impl AppState {
 
 impl Default for AppState {
     fn default() -> Self {
+        let skip_conn_page = env::args().any(|arg| arg == "--skip-conn");
         Self {
             da_file: String::new(),
             auth_file: String::new(),
             preloader_file: String::new(),
-            page: Page::Steps as u8,
-            skip_conn_page: env::args().any(|arg| arg == "--skip-conn"),
+            page: if skip_conn_page {
+                Page::Main as u8
+            } else {
+                Page::Steps as u8
+            },
+            skip_conn_page,
             logs: Vec::new(),
             repo: serde_json::Value::Null,
             connected: false,
