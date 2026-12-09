@@ -96,6 +96,10 @@ ApplicationWindow {
     }
 
     function setPage(page) {
+        if (page === root.pageWaitConn && AppState.skip_conn_page) {
+            AppState.page = root.pageMain;
+            return;
+        }
         AppState.page = page;
     }
 
