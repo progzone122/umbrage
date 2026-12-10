@@ -2753,6 +2753,7 @@ dependencies = [
  "penumbra-mtk",
  "qtbridge",
  "reqwest",
+ "rusb",
  "serde",
  "serde_json",
  "sha2 0.11.0",

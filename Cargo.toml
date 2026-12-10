@@ -27,6 +27,7 @@ penumbra-mtk = { git = "https://github.com/umbrage-org/umbrage-penumbra", packag
 
 [target.'cfg(target_os = "windows")'.dependencies]
 penumbra-mtk = { git = "https://github.com/umbrage-org/umbrage-penumbra", package = "penumbra-mtk", rev = "ca5fc03", default-features = false, features = ["libusb"] }
+rusb = { version = "0.9", features = ["vendored"] }
 
 [build-dependencies]
 cxx-build = "1.0"
