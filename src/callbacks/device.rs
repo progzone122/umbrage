@@ -83,10 +83,17 @@ pub fn start_device_watch(state: &mut AppState) {
 
     let invoker = state.get_qml_method_invoker();
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        let usb_ctx = rusb::Context::new().ok();
+
         let mut last: Option<bool> = None;
         let mut streak: u32 = 0;
 
         loop {
+            #[cfg(windows)]
+            let present = usb_ctx.as_ref().is_some_and(is_mtk_device_present);
+
+            #[cfg(not(windows))]
             let present = matches!(
                 PortType::find_device(None, None, PortBackend::Auto),
                 Ok(Some(_))
@@ -1049,4 +1056,19 @@ pub fn set_active_slot(state: &mut AppState, slot: BootPartition) {
     };
 
     let _ = tx.send(DeviceCommand::RequestSetActiveSlot { slot, invoker });
+}
+
+#[cfg(windows)]
+fn is_mtk_device_present(ctx: &rusb::Context) -> bool {
+    use rusb::UsbContext;
+    let Ok(devices) = ctx.devices() else {
+        return false;
+    };
+    devices.iter().any(|dev| {
+        dev.device_descriptor().is_ok_and(|desc| {
+            penumbra_mtk::port::KNOWN_PORTS
+                .iter()
+                .any(|&(vid, pid, _)| desc.vendor_id() == vid && desc.product_id() == pid)
+        })
+    })
 }
