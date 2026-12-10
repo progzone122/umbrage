@@ -84,14 +84,20 @@ pub fn start_device_watch(state: &mut AppState) {
     let invoker = state.get_qml_method_invoker();
     std::thread::spawn(move || {
         #[cfg(windows)]
-        let usb_ctx = rusb::Context::new().ok();
+        let usb_ctx = match rusb::Context::new() {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                invoke_method!(invoker, "appendLog", format!("USB watch init failed: {e}"));
+                return;
+            }
+        };
 
         let mut last: Option<bool> = None;
         let mut streak: u32 = 0;
 
         loop {
             #[cfg(windows)]
-            let present = usb_ctx.as_ref().is_some_and(is_mtk_device_present);
+            let present = is_mtk_device_present(&usb_ctx);
 
             #[cfg(not(windows))]
             let present = matches!(
