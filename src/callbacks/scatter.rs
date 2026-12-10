@@ -23,7 +23,7 @@ struct ScatterEntry {
 /// On failure this emits `scatter_file_failed` and leaves the partition table
 /// unchanged.
 pub fn load_scatter_file(state: &mut AppState, path: String) {
-    let path = path.trim_start_matches("file://").to_string();
+    let path = umbrage::path::file_uri_to_path(&path);
 
     let content = match fs::read_to_string(&path) {
         Ok(content) => content,

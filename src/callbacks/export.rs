@@ -20,10 +20,10 @@ fn build_export(payload: serde_json::Value, dest: &str) -> Result<String, String
 
     let yaml = build_yaml(&payload)?;
 
-    let path = dest.trim_start_matches("file://");
-    std::fs::write(path, yaml).map_err(|e| format!("Failed to write {path}: {e}"))?;
+    let path = umbrage::path::file_uri_to_path(dest);
+    std::fs::write(&path, yaml).map_err(|e| format!("Failed to write {path}: {e}"))?;
 
-    Ok(path.to_string())
+    Ok(path)
 }
 
 /// Runs on the UI thread once the worker finishes and forwards the result to

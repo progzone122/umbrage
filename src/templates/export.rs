@@ -65,17 +65,17 @@ fn resolve_file(file: &ExportFile) -> Result<Option<ResolvedFile>, String> {
             sha256: sha256.clone(),
         })),
         ExportFile::Path(value) => {
-            let path = value.trim_start_matches("file://");
+            let path = crate::path::file_uri_to_path(value);
             if path.is_empty() {
                 return Ok(None);
             }
 
-            let name = Path::new(path)
+            let name = Path::new(&path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
 
-            let bytes = std::fs::read(path).map_err(|e| format!("Failed to read {path}: {e}"))?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read {path}: {e}"))?;
             let sha256: String = Sha256::digest(&bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
