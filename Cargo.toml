@@ -17,7 +17,10 @@ sha2 = "0.11.0"
 tokio = { version = "1.53.1", features = ["full"] }
 env_logger = "0.11.8"
 log = "0.4"
-penumbra-mtk = { git = "https://github.com/umbrage-org/umbrage-penumbra", package = "penumbra-mtk", rev = "56b116b", default-features = false, features = ["nusb", "exploits"] }
+penumbra-mtk = { git = "https://github.com/umbrage-org/umbrage-penumbra", package = "penumbra-mtk", rev = "ca5fc03", default-features = false, features = ["nusb", "localslakeyring", "exploits"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+penumbra-mtk = { git = "https://github.com/umbrage-org/umbrage-penumbra", package = "penumbra-mtk", rev = "ca5fc03", default-features = false, features = ["serial-ctrl-transfers"] }
 
 [build-dependencies]
 cxx-build = "1.0"
