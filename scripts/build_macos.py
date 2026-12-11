@@ -332,6 +332,7 @@ def deploy_qt(qmake: Path, macdeployqt: Path) -> None:
         str(APP_BUNDLE),
         f"-qmldir={stub_dir}",
         f"-libpath={qt_libs}",
+        "-appstore-compliant",
         "-no-codesign",
         "-verbose=1",
     ]
@@ -340,6 +341,20 @@ def deploy_qt(qmake: Path, macdeployqt: Path) -> None:
 
     log("Deploying Qt frameworks, plugins, and QML modules with macdeployqt")
     run(cmd, cwd=PROJECT_ROOT)
+
+    # Official Qt macOS kits ship external DB driver plugins (qsqlmimer,
+    # qsqlodbc, qsqlpsql, etc.) linked against third-party client libraries
+    # that are absent on build hosts and unused by Umbrage. Keep only SQLite,
+    # which links Apple's /usr/lib/libsqlite3.dylib.
+    sqldrivers_dir = APP_BUNDLE / "Contents" / "PlugIns" / "sqldrivers"
+    if sqldrivers_dir.is_dir():
+        removed_sql: list[str] = []
+        for dylib in sorted(sqldrivers_dir.glob("*.dylib")):
+            if dylib.name != "libqsqlite.dylib":
+                dylib.unlink()
+                removed_sql.append(dylib.name)
+        if removed_sql:
+            log(f"Removed unused external SQL driver plugins: {removed_sql}")
 
     # Guarantee qt.conf and required QML style modules exist.
     qt_conf = APP_BUNDLE / "Contents" / "Resources" / "qt.conf"
@@ -418,7 +433,51 @@ def is_macho(path: Path) -> bool:
         b"\xfe\xed\xfa\xcf",  # MH_CIGAM_64
         b"\xca\xfe\xba\xbe",  # FAT_MAGIC
         b"\xbe\xba\xfe\xca",  # FAT_CIGAM
+        b"\xca\xfe\xba\xbf",  # FAT_MAGIC_64
+        b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
     )
+
+
+def is_otool_header(line: str, path: Path) -> bool:
+    s = str(path)
+    return line == f"{s}:" or (
+        line.startswith(f"{s} (architecture ") and line.endswith(":")
+    )
+
+
+def otool_install_names(path: Path) -> set[str]:
+    """Return LC_ID_DYLIB install names across all Mach-O slices."""
+    names: set[str] = set()
+    for line in capture(["otool", "-D", str(path)]).splitlines():
+        if not line or is_otool_header(line, path):
+            continue
+        stripped = line.strip()
+        if stripped:
+            names.add(stripped)
+    return names
+
+
+def otool_linked_libs(path: Path) -> list[str]:
+    """Return deduplicated external library references across all Mach-O slices,
+    skipping section headers (including universal/fat architecture headers) and
+    each slice's own LC_ID_DYLIB install name.
+    """
+    self_ids = otool_install_names(path)
+    deps: list[str] = []
+    seen: set[str] = set()
+    slice_idx = 0
+    for line in capture(["otool", "-L", str(path)]).splitlines():
+        if not line:
+            continue
+        if is_otool_header(line, path) or not line[0].isspace():
+            slice_idx = 0
+            continue
+        dep = line.strip().split(" (compatibility version")[0]
+        if dep and not (slice_idx == 0 and dep in self_ids) and dep not in seen:
+            seen.add(dep)
+            deps.append(dep)
+        slice_idx += 1
+    return deps
 
 
 def verify_bundle_links(app_exe: Path) -> None:
@@ -445,22 +504,7 @@ def verify_bundle_links(app_exe: Path) -> None:
         if not is_macho(path):
             continue
         checked += 1
-        id_lines = [
-            l.strip()
-            for l in capture(["otool", "-D", str(path)]).splitlines()[1:]
-            if l.strip()
-        ]
-        self_id = id_lines[0] if id_lines else None
-        out = capture(["otool", "-L", str(path)])
-        lines = out.splitlines()[1:]  # skip header line "<path>:"
-        for idx, line in enumerate(lines):
-            dep = line.strip().split(" (compatibility version")[0]
-            if not dep:
-                continue
-            # For dylibs/frameworks, line 0 of `otool -L` is the library's own
-            # LC_ID_DYLIB install name, not an external dependency.
-            if idx == 0 and self_id and dep == self_id:
-                continue
+        for dep in otool_linked_libs(path):
             if not dep.startswith(allowed_prefixes):
                 rel = path.relative_to(APP_BUNDLE)
                 bad_links.append(f"  {rel} -> {dep}")
