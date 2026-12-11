@@ -131,10 +131,18 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
 
+    let qmake = find_qmake();
+    let qt_headers = qt_query(&qmake, "QT_INSTALL_HEADERS");
+    let qt_libs = qt_query(&qmake, "QT_INSTALL_LIBS");
+
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+        let qt_libs_str = qt_libs.to_string_lossy();
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{qt_libs_str}");
         for dir in ["/opt/homebrew/opt/qt/lib", "/usr/local/opt/qt/lib"] {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+            if dir != qt_libs_str {
+                println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+            }
         }
     }
 
@@ -159,9 +167,6 @@ fn main() {
 
     assert!(status.success(), "rcc exited with an error: {status}");
 
-    let qmake = find_qmake();
-    let qt_headers = qt_query(&qmake, "QT_INSTALL_HEADERS");
-    let qt_libs = qt_query(&qmake, "QT_INSTALL_LIBS");
     println!("cargo:rerun-if-changed=src/icon_bridge.rs");
     println!("cargo:rerun-if-changed=src/icon_bridge.h");
     println!("cargo:rerun-if-changed=src/icon_bridge.cpp");
