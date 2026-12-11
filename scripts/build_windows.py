@@ -20,6 +20,7 @@ import argparse
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import textwrap
@@ -325,6 +326,45 @@ def assemble_payload(exe: Path, win_qt: Path) -> None:
     )
 
 
+def verify_embedded_resources(exe: Path) -> None:
+    """Verify umbrage.exe embeds a Qt binary resource compatible with Windows
+    Qt6Core.dll (official win64_msvc2022_64 builds do not include zstd).
+    """
+    data = exe.read_bytes()
+    found_valid = False
+    idx = 0
+    while True:
+        idx = data.find(b"qres", idx)
+        if idx == -1:
+            break
+        if idx + 24 <= len(data):
+            _, version, tree_off, data_off, names_off, overall_flags = struct.unpack(
+                ">4sIIIII", data[idx : idx + 24]
+            )
+            if (
+                version in (1, 2, 3)
+                and data_off == 24
+                and tree_off < len(data)
+                and names_off < len(data)
+            ):
+                if overall_flags & 0x4:
+                    die(
+                        f"{exe.name} embeds a zstd-compressed resources.rcc "
+                        f"(overall_flags=0x{overall_flags:x}), which Windows "
+                        "Qt6Core.dll cannot register; build.rs must pass --no-zstd to rcc"
+                    )
+                found_valid = True
+                log(
+                    f"Verified embedded resources.rcc in {exe.name} "
+                    f"(version={version}, flags=0x{overall_flags:x})"
+                )
+                break
+        idx += 4
+
+    if not found_valid:
+        die(f"{exe.name} does not contain a valid embedded Qt binary resource (qres)")
+
+
 def verify_payload() -> None:
     required_files = (
         "umbrage.exe",
@@ -358,6 +398,7 @@ def verify_payload() -> None:
             missing.append(rel + "/")
     if missing:
         die("Windows payload is missing required files:\n  " + "\n  ".join(missing))
+    verify_embedded_resources(PAYLOAD_DIR / "umbrage.exe")
     log("Verified Windows payload structure and required Qt runtime files")
 
 
