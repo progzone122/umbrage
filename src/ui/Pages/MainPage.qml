@@ -16,9 +16,11 @@ Page {
 
     background: null
 
-    // ""      -> welcome content
-    // "read"   -> read partitions panel
-    // "write"  -> write partitions panel
+    // ""                               -> welcome content
+    // "read"                           -> read partitions panel
+    // "write"                          -> write partitions panel
+    // "advanced_read_write_operations" -> raw address read/write stack
+    // "export_template"                -> export template stack
     property string currentOperation: ""
 
     // Partition table from `AppState.partitionsLoaded`. Each entry:
@@ -27,6 +29,10 @@ Page {
 
     property int pendingFileIndex: -1
     property string outputDirectory: ""
+
+    // Queued raw address read/write operations:
+    // { action: "read" | "write", startAddress, endAddress, file }
+    property var readWriteOperations: []
 
     // { name, description, da, auth, preloader, default }
     property var versions: []
@@ -38,11 +44,13 @@ Page {
     property string vendor: ""
     property string model: ""
 
-    // Leaving the export flow collapses the drill-down stack back to the
-    // template list so it starts fresh next time.
+    // Leaving a drill-down flow collapses its stack back to the root panel so
+    // it starts fresh next time.
     onCurrentOperationChanged: {
         if (page.currentOperation !== "export_template" && exportStack.depth > 1)
             exportStack.pop(null);
+        if (page.currentOperation !== "advanced_read_write_operations" && readWriteStack.depth > 1)
+            readWriteStack.pop(null);
     }
 
     // Fetch the real partition table when the page becomes visible with a
@@ -85,6 +93,7 @@ Page {
 
                 page.resetPartitions();
                 exportStack.pop(null);
+                readWriteStack.pop(null);
                 page.currentOperation = "";
             }
         }
@@ -130,6 +139,11 @@ Page {
                     key: "write",
                     section: "flashing",
                     text: "Write partitions"
+                },
+                {
+                    key: "advanced_read_write_operations",
+                    section: "flashing",
+                    text: "Advanced Read/Write"
                 },
                 {
                     key: "reboot_to_normal",
@@ -273,6 +287,45 @@ Page {
             }
 
             StackView {
+                id: readWriteStack
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: page.currentOperation == "advanced_read_write_operations"
+                clip: true
+
+                initialItem: readWriteOperationsComponent
+
+                Component {
+                    id: readWriteOperationsComponent
+
+                    ReadWriteOperationsPanel {
+                        operations: page.readWriteOperations
+
+                        onBackRequested: page.currentOperation = ""
+                        onAddOperationRequested: page.addReadWriteOperation()
+                        onEditOperationRequested: function (index) {
+                            page.editReadWriteOperation(index);
+                        }
+                        onRemoveOperationRequested: function (index) {
+                            page.removeReadWriteOperation(index);
+                        }
+                    }
+                }
+
+                Component {
+                    id: addReadWriteOperationComponent
+
+                    AddReadWriteOperationPanel {
+                        onBackRequested: readWriteStack.pop()
+                        onOperationSaved: function (operation, editingIndex) {
+                            page.saveReadWriteOperation(operation, editingIndex);
+                        }
+                    }
+                }
+            }
+
+            StackView {
                 id: exportStack
 
                 Layout.fillWidth: true
@@ -350,6 +403,45 @@ Page {
     function togglePartition(index) {
         page.partitions = Utils.updateAt(page.partitions, index, function (entry) {
             entry.checked = !entry.checked;
+        });
+    }
+
+    // Opens the form to create a new raw address read/write operation.
+    function addReadWriteOperation() {
+        readWriteStack.push(addReadWriteOperationComponent);
+    }
+
+    // Opens the form pre-filled with the queued operation at `index`.
+    function editReadWriteOperation(index) {
+        var op = page.readWriteOperations[index];
+        if (!op)
+            return;
+        readWriteStack.push(addReadWriteOperationComponent, {
+            editingIndex: index,
+            startAddress: op.startAddress || "",
+            endAddress: op.endAddress || "",
+            action: op.action || "read",
+            filePath: op.file || ""
+        });
+    }
+
+    // Appends a new operation or replaces the entry at `editingIndex`, then
+    // returns to the operations list.
+    function saveReadWriteOperation(operation, editingIndex) {
+        if (editingIndex >= 0 && editingIndex < page.readWriteOperations.length) {
+            var updated = page.readWriteOperations.slice();
+            updated[editingIndex] = operation;
+            page.readWriteOperations = updated;
+        } else {
+            page.readWriteOperations = page.readWriteOperations.concat([operation]);
+        }
+        readWriteStack.pop();
+    }
+
+    // Removes the queued operation at `index`.
+    function removeReadWriteOperation(index) {
+        page.readWriteOperations = page.readWriteOperations.filter(function (entry, i) {
+            return i !== index;
         });
     }
 

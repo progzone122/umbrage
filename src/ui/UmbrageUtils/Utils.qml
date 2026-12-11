@@ -33,6 +33,26 @@ QtObject {
         return idx >= 0 ? trimmed.substring(idx + 1) : trimmed;
     }
 
+    // Strips a leading `file://` URI scheme (and decodes percent-escapes) for
+    // display, handling both Unix (`/path`) and Windows (`C:/path`) URIs.
+    function stripFileScheme(value) {
+        if (typeof value !== "string")
+            return "";
+        var path = value;
+        if (path.indexOf("file:///") === 0) {
+            path = path.substring(7);
+            if (/^\/[A-Za-z]:/.test(path))
+                path = path.substring(1);
+        } else if (path.indexOf("file://") === 0) {
+            path = path.substring(7);
+        }
+        try {
+            return decodeURIComponent(path);
+        } catch (e) {
+            return path;
+        }
+    }
+
     // --- Asset icons -------------------------------------------------------
 
     // Maps a logical file/type key to its asset path. Returns "" for unknown

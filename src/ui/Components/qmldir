@@ -12,4 +12,6 @@ OperationPanel 1.0 OperationPanel.qml
 TemplateVersionList 1.0 TemplateVersionList.qml
 ExportTemplatePanel 1.0 ExportTemplatePanel.qml
 ExportTemplateVersionPanel 1.0 ExportTemplateVersionPanel.qml
+ReadWriteOperationsPanel 1.0 ReadWriteOperationsPanel.qml
+AddReadWriteOperationPanel 1.0 AddReadWriteOperationPanel.qml
 StepComponent 1.0 StepComponent.qml

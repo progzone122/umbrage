@@ -24,6 +24,9 @@ QtObject {
     readonly property color outlineFillPressed: "#33676565"
     readonly property int outlineBorderWidth: 2
 
+    readonly property color badgeRead: "#3B6EA5"
+    readonly property color badgeWrite: "#B55D3C"
+
     readonly property color error: "#E57373"
 
     readonly property color textPrimary: "#FFFFFF"
