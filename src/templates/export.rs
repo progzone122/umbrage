@@ -65,7 +65,7 @@ fn resolve_file(file: &ExportFile) -> Result<Option<ResolvedFile>, String> {
             sha256: sha256.clone(),
         })),
         ExportFile::Path(value) => {
-            let path = crate::path::file_uri_to_path(value);
+            let path = crate::file_uri_to_path(value);
             if path.is_empty() {
                 return Ok(None);
             }

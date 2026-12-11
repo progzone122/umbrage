@@ -20,7 +20,7 @@ fn build_export(payload: serde_json::Value, dest: &str) -> Result<String, String
 
     let yaml = build_yaml(&payload)?;
 
-    let path = umbrage::path::file_uri_to_path(dest);
+    let path = umbrage::file_uri_to_path(dest);
     std::fs::write(&path, yaml).map_err(|e| format!("Failed to write {path}: {e}"))?;
 
     Ok(path)

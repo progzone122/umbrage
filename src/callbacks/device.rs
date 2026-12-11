@@ -503,7 +503,7 @@ fn run_partitions_on_worker(
                 continue;
             }
 
-            let src_path = umbrage::path::file_uri_to_path(&target.file);
+            let src_path = umbrage::file_uri_to_path(&target.file);
             log(format!("{verb} partition '{name}' <- {src_path}..."));
 
             let mut file = match std::fs::File::open(&src_path) {
@@ -594,9 +594,9 @@ pub fn connect_device(state: &mut AppState) {
     state.connection_error.clear();
     state.connection_error_changed();
 
-    let da_path = umbrage::path::file_uri_to_path(&state.da_file);
-    let auth_path = umbrage::path::file_uri_to_path(&state.auth_file);
-    let preloader_path = umbrage::path::file_uri_to_path(&state.preloader_file);
+    let da_path = umbrage::file_uri_to_path(&state.da_file);
+    let auth_path = umbrage::file_uri_to_path(&state.auth_file);
+    let preloader_path = umbrage::file_uri_to_path(&state.preloader_file);
 
     state.append_log(format!("DA path: {da_path}"));
     state.append_log(format!("AUTH path: {auth_path}"));
@@ -785,7 +785,7 @@ pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, dire
         }
     };
 
-    let directory = umbrage::path::file_uri_to_path(&directory);
+    let directory = umbrage::file_uri_to_path(&directory);
 
     if !state.connected {
         state.partition_progress("ERROR: No device connected".to_string(), -1);
