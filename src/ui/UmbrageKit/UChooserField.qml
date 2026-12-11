@@ -11,7 +11,15 @@ ColumnLayout {
     /// Field label.
     property string title: "Undefined title"
     /// Hint shown when the field is empty.
-    property string placeholder: "Undefined placeholder"
+    property string placeholder: qsTr("Choose file")
+    /// FileDialog window title.
+    property string dialogTitle: qsTr("Choose file")
+    /// FileDialog mode (FileDialog.OpenFile or FileDialog.SaveFile).
+    property int fileMode: FileDialog.OpenFile
+    /// Suggested file name for SaveFile dialogs.
+    property string defaultFileName: ""
+    /// Default suffix for SaveFile dialogs (e.g. "bin").
+    property string defaultSuffix: ""
     /// File slot: { path, name, sha256 }. `path` is a local file; `name` and
     /// `sha256` come from the repository when there is no local file.
     property var value: ({
@@ -44,7 +52,7 @@ ColumnLayout {
                 return Utils.baseName(root.value.path);
             if (root.value && root.value.name)
                 return root.value.name;
-            return "Choose file";
+            return root.placeholder;
         }
 
         contentAlignment: Qt.AlignLeft
@@ -57,6 +65,13 @@ ColumnLayout {
         activeFocusOnTab: true
 
         onClicked: {
+            if (root.fileMode === FileDialog.SaveFile && root.defaultFileName !== "") {
+                var dir = StandardPaths.writableLocation(StandardPaths.DocumentsLocation);
+                if (dir === "")
+                    dir = StandardPaths.writableLocation(StandardPaths.HomeLocation);
+                fileDialog.folder = dir;
+                fileDialog.currentFile = dir + "/" + root.defaultFileName;
+            }
             fileDialog.open();
         }
     }
@@ -64,8 +79,9 @@ ColumnLayout {
     FileDialog {
         id: fileDialog
 
-        title: qsTr("Choose file")
-        fileMode: FileDialog.OpenFile
+        title: root.dialogTitle
+        fileMode: root.fileMode
+        defaultSuffix: root.defaultSuffix
 
         onAccepted: {
             root.value = {

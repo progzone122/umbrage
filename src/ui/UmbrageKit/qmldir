@@ -7,4 +7,5 @@ UChooserField 1.0 UChooserField.qml
 UInput 1.0 UInput.qml
 UInputField 1.0 UInputField.qml
 UPopupMenu 1.0 UPopupMenu.qml
+USelectField 1.0 USelectField.qml
 UText 1.0 UText.qml

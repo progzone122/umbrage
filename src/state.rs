@@ -230,6 +230,15 @@ impl AppState {
     pub(crate) fn partition_finished(&mut self, success: bool, message: String);
 
     #[qsignal]
+    pub(crate) fn read_write_progress(&mut self, message: String, percent: i32);
+
+    #[qsignal]
+    pub(crate) fn read_write_log(&mut self, message: String);
+
+    #[qsignal]
+    pub(crate) fn read_write_finished(&mut self, success: bool, message: String);
+
+    #[qsignal]
     pub(crate) fn partitions_loaded(&mut self, partitions: Vec<serde_json::Value>);
 
     #[qsignal]
@@ -372,6 +381,11 @@ impl AppState {
     #[qslot]
     fn write_partitions(&mut self, partitions: serde_json::Value) {
         callbacks::device::write_partitions(self, partitions);
+    }
+
+    #[qslot]
+    fn run_read_write_operations(&mut self, operations: serde_json::Value) {
+        callbacks::device::run_read_write_operations(self, operations);
     }
 
     #[qslot]

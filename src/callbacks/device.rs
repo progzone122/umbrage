@@ -1,8 +1,10 @@
+use std::io::{BufReader, BufWriter, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use qtbridge::{QmlMethodInvoker, QmlObject, invoke_method};
 
+use penumbra_mtk::Storage;
 use penumbra_mtk::hacc::{BootPartition, IntoBytes, LockState, OFFSET_SLOT_SUFFIX};
 use penumbra_mtk::port::{MtkPort, PortBackend, PortType};
 
@@ -33,6 +35,11 @@ pub(crate) enum DeviceCommand {
     },
     WritePartitions {
         targets: Vec<PartitionTarget>,
+        log_invoker: QmlMethodInvoker,
+        progress_invokers: Vec<QmlMethodInvoker>,
+    },
+    RunReadWriteOperations {
+        operations: Vec<RawOperation>,
         log_invoker: QmlMethodInvoker,
         progress_invokers: Vec<QmlMethodInvoker>,
     },
@@ -186,6 +193,27 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
                         "",
                         &log_invoker,
                         progress_invokers,
+                    );
+                }
+            }
+            DeviceCommand::RunReadWriteOperations {
+                operations,
+                log_invoker,
+                progress_invokers,
+            } => {
+                if let Some(dev) = device.as_mut() {
+                    run_read_write_operations_on_worker(
+                        dev,
+                        operations,
+                        &log_invoker,
+                        progress_invokers,
+                    );
+                } else {
+                    invoke_method!(
+                        log_invoker,
+                        "readWriteFinished",
+                        false,
+                        "No device connected".to_string()
                     );
                 }
             }
@@ -413,6 +441,47 @@ pub(crate) struct PartitionTarget {
     file: String,
 }
 
+#[derive(serde::Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RawOperation {
+    action: String,
+    start_address: String,
+    end_address: String,
+    file: String,
+}
+
+fn parse_hex_u64(raw: &str) -> Result<u64, String> {
+    let trimmed = raw.trim();
+    let hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    u64::from_str_radix(hex, 16).map_err(|e| format!("Invalid hex address '{raw}': {e}"))
+}
+
+// Computes the whole-percent progress across a multi-item batch (item 2 of 4
+// at 50% is 37%). Returns `Some(pct)` only when the integer percent changes.
+fn compute_transfer_progress(
+    index: usize,
+    count: usize,
+    pct_cell: &AtomicI64,
+    done: u64,
+    total: u64,
+) -> Option<i32> {
+    let fraction = if total == 0 {
+        1.0
+    } else {
+        done as f64 / total as f64
+    };
+    let pct = (((index as f64 + fraction) / count.max(1) as f64) * 100.0).round() as i64;
+
+    if pct == pct_cell.load(Ordering::Relaxed) {
+        return None;
+    }
+    pct_cell.store(pct, Ordering::Relaxed);
+    Some(pct as i32)
+}
+
 // Reports the progress of the whole operation, not just the current
 // partition: partition 2 of 4 at 50% is 37%. Fires only on a whole-percent
 // change.
@@ -425,23 +494,15 @@ fn report_progress(
     done: u64,
     total: u64,
 ) {
-    let fraction = if total == 0 {
-        1.0
-    } else {
-        done as f64 / total as f64
-    };
-    let pct = (((index as f64 + fraction) / count.max(1) as f64) * 100.0).round() as i64;
-
-    if pct == pct_cell.load(Ordering::Relaxed) {
+    let Some(pct) = compute_transfer_progress(index, count, pct_cell, done, total) else {
         return;
-    }
-    pct_cell.store(pct, Ordering::Relaxed);
+    };
 
     invoke_method!(
         invoker,
         "partitionProgress",
         format!("{name}: {} / {}", format_size(done), format_size(total)),
-        pct as i32
+        pct
     );
 }
 
@@ -569,6 +630,213 @@ fn run_partitions_on_worker(
                 "{verb} finished with {failures} error(s) out of {n} partition(s).",
                 n = count
             )
+        );
+    }
+}
+
+fn run_read_write_operations_on_worker(
+    dev: &mut penumbra_mtk::Device<'static, PortType>,
+    operations: Vec<RawOperation>,
+    log_invoker: &QmlMethodInvoker,
+    progress_invokers: Vec<QmlMethodInvoker>,
+) {
+    let log = |msg: String| {
+        invoke_method!(log_invoker, "appendLog", msg.clone());
+        invoke_method!(log_invoker, "readWriteLog", msg);
+    };
+
+    let user_section = match dev.get_storage() {
+        Some(storage) => storage.get_user_part(),
+        None => {
+            let msg = "Failed to detect device storage.".to_string();
+            log(format!("ERROR: {msg}"));
+            invoke_method!(log_invoker, "readWriteFinished", false, msg);
+            return;
+        }
+    };
+
+    let count = operations.len();
+    let mut failures = 0usize;
+
+    for (index, (op, progress_invoker)) in operations
+        .into_iter()
+        .zip(progress_invokers.into_iter())
+        .enumerate()
+    {
+        let start = match parse_hex_u64(&op.start_address) {
+            Ok(v) => v,
+            Err(e) => {
+                log(format!("ERROR: {e}"));
+                failures += 1;
+                continue;
+            }
+        };
+        let end = match parse_hex_u64(&op.end_address) {
+            Ok(v) => v,
+            Err(e) => {
+                log(format!("ERROR: {e}"));
+                failures += 1;
+                continue;
+            }
+        };
+        if end <= start {
+            log(format!(
+                "ERROR: Invalid range 0x{start:x} - 0x{end:x}: end address must be greater than start address."
+            ));
+            failures += 1;
+            continue;
+        }
+        let length = end - start;
+        let label = format!("0x{start:x}-0x{end:x}");
+
+        if op.file.trim().is_empty() {
+            log(format!("ERROR: No file specified for {label}."));
+            failures += 1;
+            continue;
+        }
+        let path = umbrage::file_uri_to_path(&op.file);
+
+        match op.action.as_str() {
+            "read" => {
+                log(format!(
+                    "Reading {label} ({}) -> {path}...",
+                    format_size(length)
+                ));
+
+                let file = match std::fs::File::create(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        log(format!("ERROR: Failed to create {path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+                let mut writer = BufWriter::new(file);
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let lbl = label.clone();
+                let res = dev.read_offset(
+                    start,
+                    length,
+                    user_section,
+                    &mut writer,
+                    move |done, total| {
+                        if let Some(pct) =
+                            compute_transfer_progress(index, count, &pct_cell, done, total)
+                        {
+                            invoke_method!(
+                                inv,
+                                "readWriteProgress",
+                                format!(
+                                    "READ {lbl}: {} / {}",
+                                    format_size(done),
+                                    format_size(total)
+                                ),
+                                pct
+                            );
+                        }
+                    },
+                );
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to read {label}: {e}"));
+                    failures += 1;
+                } else if let Err(e) = writer.flush() {
+                    log(format!("ERROR: Failed to flush {path}: {e}"));
+                    failures += 1;
+                } else {
+                    log(format!("Finished reading {label} -> {path}."));
+                }
+            }
+            "write" => {
+                log(format!(
+                    "Writing {label} ({}) <- {path}...",
+                    format_size(length)
+                ));
+
+                let file = match std::fs::File::open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        log(format!("ERROR: Failed to open {path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+                let file_size = match file.metadata() {
+                    Ok(m) => m.len(),
+                    Err(e) => {
+                        log(format!("ERROR: Failed to stat {path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+                if file_size < length {
+                    log(format!(
+                        "ERROR: Input file '{path}' is smaller than range {label} ({} < {}).",
+                        format_size(file_size),
+                        format_size(length)
+                    ));
+                    failures += 1;
+                    continue;
+                }
+                let mut reader = BufReader::new(file);
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let lbl = label.clone();
+                let res = dev.write_offset(
+                    start,
+                    length,
+                    user_section,
+                    &mut reader,
+                    move |done, total| {
+                        if let Some(pct) =
+                            compute_transfer_progress(index, count, &pct_cell, done, total)
+                        {
+                            invoke_method!(
+                                inv,
+                                "readWriteProgress",
+                                format!(
+                                    "WRITE {lbl}: {} / {}",
+                                    format_size(done),
+                                    format_size(total)
+                                ),
+                                pct
+                            );
+                        }
+                    },
+                );
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to write {label}: {e}"));
+                    failures += 1;
+                } else {
+                    log(format!("Finished writing {label} <- {path}."));
+                }
+            }
+            other => {
+                log(format!(
+                    "ERROR: Unknown operation action '{other}' for {label}."
+                ));
+                failures += 1;
+            }
+        }
+    }
+
+    if failures == 0 {
+        invoke_method!(
+            log_invoker,
+            "readWriteFinished",
+            true,
+            format!("Completed {count} operation(s).")
+        );
+    } else {
+        invoke_method!(
+            log_invoker,
+            "readWriteFinished",
+            false,
+            format!("Finished with {failures} error(s) out of {count} operation(s).")
         );
     }
 }
@@ -866,6 +1134,51 @@ pub fn write_partitions(state: &mut AppState, partitions: serde_json::Value) {
 
     let _ = tx.send(DeviceCommand::WritePartitions {
         targets,
+        log_invoker,
+        progress_invokers,
+    });
+}
+
+pub fn run_read_write_operations(state: &mut AppState, operations: serde_json::Value) {
+    let operations: Vec<RawOperation> = match serde_json::from_value(operations) {
+        Ok(ops) => ops,
+        Err(e) => {
+            let msg = format!("ERROR: Failed to parse operations: {e}");
+            state.append_log(msg.clone());
+            state.read_write_finished(false, msg);
+            return;
+        }
+    };
+
+    if !state.connected {
+        let msg = "ERROR: No device connected".to_string();
+        state.append_log(msg.clone());
+        state.read_write_finished(false, msg);
+        return;
+    }
+
+    if operations.is_empty() {
+        let msg = "ERROR: No operations queued".to_string();
+        state.append_log(msg.clone());
+        state.read_write_finished(false, msg);
+        return;
+    }
+
+    let log_invoker = state.get_qml_method_invoker();
+    let progress_invokers: Vec<QmlMethodInvoker> = (0..operations.len())
+        .map(|_| state.get_qml_method_invoker())
+        .collect();
+
+    let tx = { state.device_tx.lock().unwrap().clone() };
+    let Some(tx) = tx else {
+        let msg = "ERROR: No device connection available".to_string();
+        state.append_log(msg.clone());
+        state.read_write_finished(false, msg);
+        return;
+    };
+
+    let _ = tx.send(DeviceCommand::RunReadWriteOperations {
+        operations,
         log_invoker,
         progress_invokers,
     });

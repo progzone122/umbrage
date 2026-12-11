@@ -16,9 +16,11 @@ Page {
 
     background: null
 
-    // ""      -> welcome content
-    // "read"   -> read partitions panel
-    // "write"  -> write partitions panel
+    // ""                               -> welcome content
+    // "read"                           -> read partitions panel
+    // "write"                          -> write partitions panel
+    // "advanced_read_write_operations" -> raw address read/write stack
+    // "export_template"                -> export template stack
     property string currentOperation: ""
 
     // Partition table from `AppState.partitionsLoaded`. Each entry:
@@ -27,6 +29,10 @@ Page {
 
     property int pendingFileIndex: -1
     property string outputDirectory: ""
+
+    // Queued raw address read/write operations:
+    // { action: "read" | "write", startAddress, endAddress, file }
+    property var readWriteOperations: []
 
     // { name, description, da, auth, preloader, default }
     property var versions: []
@@ -38,11 +44,13 @@ Page {
     property string vendor: ""
     property string model: ""
 
-    // Leaving the export flow collapses the drill-down stack back to the
-    // template list so it starts fresh next time.
+    // Leaving a drill-down flow collapses its stack back to the root panel so
+    // it starts fresh next time.
     onCurrentOperationChanged: {
         if (page.currentOperation !== "export_template" && exportStack.depth > 1)
             exportStack.pop(null);
+        if (page.currentOperation !== "advanced_read_write_operations" && readWriteStack.depth > 1)
+            readWriteStack.pop(null);
     }
 
     // Fetch the real partition table when the page becomes visible with a
@@ -78,6 +86,10 @@ Page {
                 operationDialog.progress = -1;
                 operationDialog.progressText = "";
                 operationDialog.close();
+                readWriteDialog.busy = false;
+                readWriteDialog.progress = -1;
+                readWriteDialog.progressText = "";
+                readWriteDialog.close();
                 scatterErrorDialog.close();
                 fileDialog.close();
                 scatterFileDialog.close();
@@ -85,6 +97,7 @@ Page {
 
                 page.resetPartitions();
                 exportStack.pop(null);
+                readWriteStack.pop(null);
                 page.currentOperation = "";
             }
         }
@@ -130,6 +143,11 @@ Page {
                     key: "write",
                     section: "flashing",
                     text: "Write partitions"
+                },
+                {
+                    key: "advanced_read_write_operations",
+                    section: "flashing",
+                    text: "Advanced Read/Write"
                 },
                 {
                     key: "reboot_to_normal",
@@ -273,6 +291,46 @@ Page {
             }
 
             StackView {
+                id: readWriteStack
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: page.currentOperation == "advanced_read_write_operations"
+                clip: true
+
+                initialItem: readWriteOperationsComponent
+
+                Component {
+                    id: readWriteOperationsComponent
+
+                    ReadWriteOperationsPanel {
+                        operations: page.readWriteOperations
+
+                        onBackRequested: page.currentOperation = ""
+                        onAddOperationRequested: page.addReadWriteOperation()
+                        onEditOperationRequested: function (index) {
+                            page.editReadWriteOperation(index);
+                        }
+                        onRemoveOperationRequested: function (index) {
+                            page.removeReadWriteOperation(index);
+                        }
+                        onRunRequested: page.openReadWriteDialog()
+                    }
+                }
+
+                Component {
+                    id: addReadWriteOperationComponent
+
+                    AddReadWriteOperationPanel {
+                        onBackRequested: readWriteStack.pop()
+                        onOperationSaved: function (operation, editingIndex) {
+                            page.saveReadWriteOperation(operation, editingIndex);
+                        }
+                    }
+                }
+            }
+
+            StackView {
                 id: exportStack
 
                 Layout.fillWidth: true
@@ -351,6 +409,82 @@ Page {
         page.partitions = Utils.updateAt(page.partitions, index, function (entry) {
             entry.checked = !entry.checked;
         });
+    }
+
+    // Opens the form to create a new raw address read/write operation.
+    function addReadWriteOperation() {
+        readWriteStack.push(addReadWriteOperationComponent);
+    }
+
+    // Opens the form pre-filled with the queued operation at `index`.
+    function editReadWriteOperation(index) {
+        var op = page.readWriteOperations[index];
+        if (!op)
+            return;
+        readWriteStack.push(addReadWriteOperationComponent, {
+            editingIndex: index,
+            startAddress: op.startAddress || "",
+            endAddress: op.endAddress || "",
+            action: op.action || "read",
+            filePath: op.file || ""
+        });
+    }
+
+    // Appends a new operation or replaces the entry at `editingIndex`, then
+    // returns to the operations list.
+    function saveReadWriteOperation(operation, editingIndex) {
+        if (editingIndex >= 0 && editingIndex < page.readWriteOperations.length) {
+            var updated = page.readWriteOperations.slice();
+            updated[editingIndex] = operation;
+            page.readWriteOperations = updated;
+        } else {
+            page.readWriteOperations = page.readWriteOperations.concat([operation]);
+        }
+        readWriteStack.pop();
+    }
+
+    // Removes the queued operation at `index`.
+    function removeReadWriteOperation(index) {
+        page.readWriteOperations = page.readWriteOperations.filter(function (entry, i) {
+            return i !== index;
+        });
+    }
+
+    function escapeHtml(text) {
+        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function openReadWriteDialog() {
+        var ops = page.readWriteOperations;
+        if (ops.length === 0)
+            return;
+
+        var hasWrite = false;
+        var lines = [];
+        for (var i = 0; i < ops.length; ++i) {
+            var op = ops[i];
+            var isWrite = op.action === "write";
+            if (isWrite)
+                hasWrite = true;
+            var tag = isWrite ? "WRITE" : "READ";
+            var arrow = isWrite ? "←" : "→";
+            var fileName = page.escapeHtml(Utils.baseName(Utils.stripFileScheme(op.file || "")));
+            lines.push("ㅤ• <b>" + tag + "</b> " + page.escapeHtml(op.startAddress) + " - " + page.escapeHtml(op.endAddress) + " " + arrow + " " + fileName);
+        }
+
+        var description = qsTr("The following %1 raw flash operation(s) will be executed:<p>%2</p>").arg(ops.length).arg(lines.join("<br>"));
+        if (hasWrite)
+            description += qsTr("<br>⚠️ Writing to raw flash addresses can <b>permanently corrupt</b> or <b>HARD BRICK</b> the device if the addresses or files are incorrect!");
+
+        readWriteDialog.title = qsTr("Run raw operations?");
+        readWriteDialog.description = description;
+        readWriteDialog.confirmText = qsTr("Run operations");
+        readWriteDialog.confirm = false;
+        readWriteDialog.busy = false;
+        readWriteDialog.logText = "";
+        readWriteDialog.progress = -1;
+        readWriteDialog.progressText = "";
+        readWriteDialog.open();
     }
 
     // Appends a blank template version and opens it for editing.
@@ -626,6 +760,45 @@ Page {
                 operationDialog.progress = success ? 1 : -1;
                 operationDialog.progressText = message;
                 operationDialog.logText += message + "\n";
+            }
+        }
+    }
+
+    // Confirmation and progress dialog for raw address read/write operations.
+    ModalDialog {
+        id: readWriteDialog
+
+        // The transfer can't be interrupted mid-flight, so Cancel is hidden
+        // while it runs.
+        showCancel: !readWriteDialog.busy
+        cancelText: readWriteDialog.confirm && !readWriteDialog.busy ? qsTr("Close") : qsTr("Cancel")
+
+        onConfirmed: {
+            readWriteDialog.busy = true;
+            readWriteDialog.progress = 0;
+            readWriteDialog.progressText = "";
+            readWriteDialog.logText = qsTr("Running %1 raw operation(s)…\n").arg(page.readWriteOperations.length);
+            AppState.runReadWriteOperations(page.readWriteOperations);
+        }
+
+        // Stream raw transfer progress and completion into the dialog's log panel.
+        Connections {
+            target: AppState
+            function onReadWriteProgress(message, percent) {
+                readWriteDialog.progress = percent / 100;
+                readWriteDialog.progressText = message;
+                readWriteDialog.logText += message + "\n";
+            }
+            function onReadWriteLog(message) {
+                readWriteDialog.logText += message + "\n";
+            }
+            function onReadWriteFinished(success, message) {
+                readWriteDialog.busy = false;
+                readWriteDialog.progress = success ? 1 : -1;
+                readWriteDialog.progressText = message;
+                readWriteDialog.logText += message + "\n";
+                if (success)
+                    readWriteDialog.confirmEnabled = false;
             }
         }
     }
