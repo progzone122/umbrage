@@ -66,21 +66,15 @@ versions:
     files:
       da: MT6769_USER.bin
       auth: auth.bin
-      # preloader:
     checksums:
       da: 6c4aca13a53829ae3108519acd450cdbdfa808ed06e3d7f1b59354969413bffb
       auth: b6799d5531c2cd10f4b5ccdd5a953c2d6c5f52915a561cd16a0a0c38cce3e174
-      # preloader:
   - id: 1
     name: "Official Signed Flashing (Locked BL)"
     description: "Works on a locked bootloader via a flash tool. The flashing is highly limited."
     files:
-      # da:
-      # auth:
       preloader: preloader.bin
     checksums:
-      # da:
-      # auth:
       preloader: 4a492fadef86732b7736311ceaa067a0ca159ea3ba520719a603fad8ec623b4c
 "#
     );
@@ -122,12 +116,8 @@ versions:
     description: "Works with an unlocked bootloader."
     files:
       da: MT6769_USER.bin
-      # auth:
-      # preloader:
     checksums:
       da: 5fce44cc54451997159d3fd78564d1ddafdfda02341fedcadeee8780004258a9
-      # auth:
-      # preloader:
 "#
     );
 }
