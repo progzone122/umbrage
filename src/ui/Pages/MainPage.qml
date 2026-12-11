@@ -86,6 +86,10 @@ Page {
                 operationDialog.progress = -1;
                 operationDialog.progressText = "";
                 operationDialog.close();
+                readWriteDialog.busy = false;
+                readWriteDialog.progress = -1;
+                readWriteDialog.progressText = "";
+                readWriteDialog.close();
                 scatterErrorDialog.close();
                 fileDialog.close();
                 scatterFileDialog.close();
@@ -310,6 +314,7 @@ Page {
                         onRemoveOperationRequested: function (index) {
                             page.removeReadWriteOperation(index);
                         }
+                        onRunRequested: page.openReadWriteDialog()
                     }
                 }
 
@@ -443,6 +448,43 @@ Page {
         page.readWriteOperations = page.readWriteOperations.filter(function (entry, i) {
             return i !== index;
         });
+    }
+
+    function escapeHtml(text) {
+        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function openReadWriteDialog() {
+        var ops = page.readWriteOperations;
+        if (ops.length === 0)
+            return;
+
+        var hasWrite = false;
+        var lines = [];
+        for (var i = 0; i < ops.length; ++i) {
+            var op = ops[i];
+            var isWrite = op.action === "write";
+            if (isWrite)
+                hasWrite = true;
+            var tag = isWrite ? "WRITE" : "READ";
+            var arrow = isWrite ? "←" : "→";
+            var fileName = page.escapeHtml(Utils.baseName(Utils.stripFileScheme(op.file || "")));
+            lines.push("ㅤ• <b>" + tag + "</b> " + page.escapeHtml(op.startAddress) + " - " + page.escapeHtml(op.endAddress) + " " + arrow + " " + fileName);
+        }
+
+        var description = qsTr("The following %1 raw flash operation(s) will be executed:<p>%2</p>").arg(ops.length).arg(lines.join("<br>"));
+        if (hasWrite)
+            description += qsTr("<br>⚠️ Writing to raw flash addresses can <b>permanently corrupt</b> or <b>HARD BRICK</b> the device if the addresses or files are incorrect!");
+
+        readWriteDialog.title = qsTr("Run raw operations?");
+        readWriteDialog.description = description;
+        readWriteDialog.confirmText = qsTr("Run operations");
+        readWriteDialog.confirm = false;
+        readWriteDialog.busy = false;
+        readWriteDialog.logText = "";
+        readWriteDialog.progress = -1;
+        readWriteDialog.progressText = "";
+        readWriteDialog.open();
     }
 
     // Appends a blank template version and opens it for editing.
@@ -718,6 +760,45 @@ Page {
                 operationDialog.progress = success ? 1 : -1;
                 operationDialog.progressText = message;
                 operationDialog.logText += message + "\n";
+            }
+        }
+    }
+
+    // Confirmation and progress dialog for raw address read/write operations.
+    ModalDialog {
+        id: readWriteDialog
+
+        // The transfer can't be interrupted mid-flight, so Cancel is hidden
+        // while it runs.
+        showCancel: !readWriteDialog.busy
+        cancelText: readWriteDialog.confirm && !readWriteDialog.busy ? qsTr("Close") : qsTr("Cancel")
+
+        onConfirmed: {
+            readWriteDialog.busy = true;
+            readWriteDialog.progress = 0;
+            readWriteDialog.progressText = "";
+            readWriteDialog.logText = qsTr("Running %1 raw operation(s)…\n").arg(page.readWriteOperations.length);
+            AppState.runReadWriteOperations(page.readWriteOperations);
+        }
+
+        // Stream raw transfer progress and completion into the dialog's log panel.
+        Connections {
+            target: AppState
+            function onReadWriteProgress(message, percent) {
+                readWriteDialog.progress = percent / 100;
+                readWriteDialog.progressText = message;
+                readWriteDialog.logText += message + "\n";
+            }
+            function onReadWriteLog(message) {
+                readWriteDialog.logText += message + "\n";
+            }
+            function onReadWriteFinished(success, message) {
+                readWriteDialog.busy = false;
+                readWriteDialog.progress = success ? 1 : -1;
+                readWriteDialog.progressText = message;
+                readWriteDialog.logText += message + "\n";
+                if (success)
+                    readWriteDialog.confirmEnabled = false;
             }
         }
     }
