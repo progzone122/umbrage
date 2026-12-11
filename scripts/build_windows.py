@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Cross-compile Umbrage for Windows (x86_64-pc-windows-msvc) from macOS/Linux
-and package a portable payload + NSIS installer.
+and package a portable payload + zip archive + NSIS installer.
 
 Pipeline:
   1. Ensure prerequisites (cargo-xwin, LLVM clang-cl/lld-link, makensis, aqt).
   2. Download matching Windows Qt (target) and host Qt (for rcc/moc) via aqt.
   3. Generate qmake/qtpaths shims so qtbridge uses target Qt libs and host tools.
   4. cargo xwin build --release.
-  5. Assemble dist/umbrage-windows (exe + Qt DLLs + plugins + qml + qt.conf).
-  6. Build dist/umbrage-setup.exe with makensis.
+  5. Assemble dist/umbrage-windows (exe + Qt DLLs + plugins + qml + qt.conf),
+     verify required runtime files, and package dist/Umbrage-<version>-windows-x86_64.zip.
+  6. Build dist/Umbrage-<version>-windows-x86_64-setup.exe with makensis.
 
 Run from anywhere:  python3 scripts/build_windows.py
 """
@@ -19,9 +20,11 @@ import argparse
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import textwrap
+import zipfile
 from pathlib import Path
 
 from _app_meta import read_app_version
@@ -283,6 +286,17 @@ def cargo_build(
     return exe
 
 
+def is_debug_dll(dll: Path) -> bool:
+    """Return True only when `dll` is the Qt debug twin of a release DLL in the
+    same directory (e.g. Qt6Cored.dll alongside Qt6Core.dll).
+
+    Checking for the release sibling avoids deleting legitimate release plugins
+    whose names happen to end in 'd' (such as qschannelbackend.dll or
+    qdirect2d.dll).
+    """
+    return dll.stem.endswith("d") and (dll.parent / f"{dll.stem[:-1]}.dll").exists()
+
+
 def assemble_payload(exe: Path, win_qt: Path) -> None:
     if PAYLOAD_DIR.exists():
         shutil.rmtree(PAYLOAD_DIR)
@@ -293,19 +307,123 @@ def assemble_payload(exe: Path, win_qt: Path) -> None:
 
     bin_dir = win_qt / "bin"
     for dll in sorted(bin_dir.glob("*.dll")):
-        if dll.stem.endswith("d"):
+        if is_debug_dll(dll):
             continue
         shutil.copy2(dll, PAYLOAD_DIR / dll.name)
 
     shutil.copytree(win_qt / "plugins", PAYLOAD_DIR / "plugins")
     shutil.copytree(win_qt / "qml", PAYLOAD_DIR / "qml")
 
-    for dbg in PAYLOAD_DIR.rglob("*d.dll"):
+    debug_dlls = [dll for dll in PAYLOAD_DIR.rglob("*.dll") if is_debug_dll(dll)]
+    for dbg in debug_dlls:
         dbg.unlink()
+
+    for pdb in PAYLOAD_DIR.rglob("*.pdb"):
+        pdb.unlink()
 
     (PAYLOAD_DIR / "qt.conf").write_text(
         "[Paths]\nPrefix = .\nPlugins = plugins\nQml2Imports = qml\n"
     )
+
+
+def verify_embedded_resources(exe: Path) -> None:
+    """Verify umbrage.exe embeds a Qt binary resource compatible with Windows
+    Qt6Core.dll (official win64_msvc2022_64 builds do not include zstd).
+    """
+    data = exe.read_bytes()
+    found_valid = False
+    idx = 0
+    while True:
+        idx = data.find(b"qres", idx)
+        if idx == -1:
+            break
+        if idx + 24 <= len(data):
+            _, version, tree_off, data_off, names_off, overall_flags = struct.unpack(
+                ">4sIIIII", data[idx : idx + 24]
+            )
+            if (
+                version in (1, 2, 3)
+                and data_off == 24
+                and tree_off < len(data)
+                and names_off < len(data)
+            ):
+                if overall_flags & 0x4:
+                    die(
+                        f"{exe.name} embeds a zstd-compressed resources.rcc "
+                        f"(overall_flags=0x{overall_flags:x}), which Windows "
+                        "Qt6Core.dll cannot register; build.rs must pass --no-zstd to rcc"
+                    )
+                found_valid = True
+                log(
+                    f"Verified embedded resources.rcc in {exe.name} "
+                    f"(version={version}, flags=0x{overall_flags:x})"
+                )
+                break
+        idx += 4
+
+    if not found_valid:
+        die(f"{exe.name} does not contain a valid embedded Qt binary resource (qres)")
+
+
+def verify_payload() -> None:
+    required_files = (
+        "umbrage.exe",
+        "qt.conf",
+        "Qt6Core.dll",
+        "Qt6Gui.dll",
+        "Qt6Qml.dll",
+        "Qt6Quick.dll",
+        "Qt6QuickControls2.dll",
+        "Qt6QuickControls2Basic.dll",
+        "Qt6QuickControls2Fusion.dll",
+        "Qt6Svg.dll",
+        "plugins/platforms/qwindows.dll",
+        "plugins/iconengines/qsvgicon.dll",
+        "plugins/imageformats/qsvg.dll",
+        "plugins/tls/qschannelbackend.dll",
+    )
+    required_dirs = (
+        "qml/QtQuick/Controls/Basic",
+        "qml/QtQuick/Controls/Fusion",
+        "qml/QtQuick/Controls/impl",
+        "qml/QtQuick/Layouts",
+        "qml/Qt/labs/platform",
+    )
+    missing: list[str] = []
+    for rel in required_files:
+        if not (PAYLOAD_DIR / rel).is_file():
+            missing.append(rel)
+    for rel in required_dirs:
+        if not (PAYLOAD_DIR / rel).is_dir():
+            missing.append(rel + "/")
+    if missing:
+        die("Windows payload is missing required files:\n  " + "\n  ".join(missing))
+    verify_embedded_resources(PAYLOAD_DIR / "umbrage.exe")
+    log("Verified Windows payload structure and required Qt runtime files")
+
+
+def build_portable_zip() -> Path:
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    archive_name = f"{APP_NAME}-{APP_VERSION}-windows-x86_64"
+    zip_path = DIST_DIR / f"{archive_name}.zip"
+    if zip_path.exists():
+        zip_path.unlink()
+
+    log(f"Creating portable zip: {zip_path}")
+    with zipfile.ZipFile(
+        zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+    ) as zf:
+        for path in sorted(PAYLOAD_DIR.rglob("*")):
+            if path.is_file():
+                arcname = Path(archive_name) / path.relative_to(PAYLOAD_DIR)
+                zf.write(path, arcname)
+
+    if not zip_path.exists() or zip_path.stat().st_size == 0:
+        die("portable zip was not produced")
+    log(
+        f"Portable zip: {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.1f} MiB)"
+    )
+    return zip_path
 
 
 NSIS_TEMPLATE = r"""Unicode true
@@ -318,7 +436,7 @@ NSIS_TEMPLATE = r"""Unicode true
 !define APP_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\%(app_name)s"
 
 Name "${APP_NAME}"
-OutFile "umbrage-setup.exe"
+OutFile "%(out_file)s"
 InstallDir "$PROGRAMFILES64\${APP_NAME}"
 InstallDirRegKey HKLM "${APP_KEY}" "InstallLocation"
 RequestExecutionLevel admin
@@ -374,14 +492,22 @@ SectionEnd
 
 
 def build_installer() -> Path:
+    out_file = f"{APP_NAME}-{APP_VERSION}-windows-x86_64-setup.exe"
     nsi = DIST_DIR / "umbrage.nsi"
-    nsi.write_text(NSIS_TEMPLATE % {"app_name": APP_NAME, "app_version": APP_VERSION})
+    nsi.write_text(
+        NSIS_TEMPLATE
+        % {
+            "app_name": APP_NAME,
+            "app_version": APP_VERSION,
+            "out_file": out_file,
+        }
+    )
     log("Running makensis")
     run(["makensis", "-V2", "umbrage.nsi"], cwd=DIST_DIR)
-    setup = DIST_DIR / "umbrage-setup.exe"
-    if not setup.exists():
+    setup = DIST_DIR / out_file
+    if not setup.exists() or setup.stat().st_size == 0:
         die("installer was not produced")
-    log(f"Installer: {setup}")
+    log(f"Installer: {setup} ({setup.stat().st_size / (1024 * 1024):.1f} MiB)")
     return setup
 
 
@@ -393,6 +519,7 @@ def main() -> int:
     parser.add_argument("--qt-version", default=QT_VERSION)
     parser.add_argument("--skip-installer", action="store_true")
     parser.add_argument("--skip-payload", action="store_true")
+    parser.add_argument("--skip-zip", action="store_true")
     parser.add_argument("--clean", action="store_true")
     args = parser.parse_args()
 
@@ -410,6 +537,11 @@ def main() -> int:
         return 0
 
     assemble_payload(exe, win_qt)
+    verify_payload()
+
+    if not args.skip_zip:
+        build_portable_zip()
+
     if args.skip_installer:
         return 0
 

@@ -6,7 +6,7 @@ fn find_qmake() -> PathBuf {
     if let Ok(p) = env::var("QMAKE") {
         return PathBuf::from(p);
     }
-    for var in ["QTDIR", "QT_DIR", "QT6_DIR"] {
+    for var in ["QT_ROOT_DIR", "QTDIR", "QT_DIR", "QT6_DIR"] {
         if let Ok(dir) = env::var(var) {
             for sub in ["bin/qmake", "bin/qmake.exe"] {
                 let candidate = PathBuf::from(&dir).join(sub);
@@ -48,9 +48,9 @@ fn find_rcc() -> PathBuf {
         return PathBuf::from(p);
     }
 
-    // 2. QTDIR / QT_DIR / QT6_DIR. Official Qt installs on macOS and Linux
-    //    keep rcc in libexec/, not bin/.
-    for var in ["QTDIR", "QT_DIR", "QT6_DIR"] {
+    // 2. QT_ROOT_DIR / QTDIR / QT_DIR / QT6_DIR. Official Qt installs on macOS
+    //    and Linux keep rcc in libexec/, not bin/.
+    for var in ["QT_ROOT_DIR", "QTDIR", "QT_DIR", "QT6_DIR"] {
         if let Ok(dir) = env::var(var) {
             for sub in ["bin/rcc", "bin/rcc.exe", "libexec/rcc"] {
                 let candidate = PathBuf::from(&dir).join(sub);
@@ -107,27 +107,63 @@ fn find_rcc() -> PathBuf {
     panic!("rcc not found. Set RCC=/path/to/rcc or add rcc to PATH.");
 }
 
+fn emit_rerun_if_changed_recursive(path: &Path) {
+    println!("cargo:rerun-if-changed={}", path.display());
+    if !path.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()) != Some(".DS_Store"))
+        .collect();
+    children.sort();
+    for child in children {
+        emit_rerun_if_changed_recursive(&child);
+    }
+}
+
 fn main() {
+    for var in ["QMAKE", "RCC", "QT_ROOT_DIR", "QTDIR", "QT_DIR", "QT6_DIR"] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+
+    let qmake = find_qmake();
+    let qt_headers = qt_query(&qmake, "QT_INSTALL_HEADERS");
+    let qt_libs = qt_query(&qmake, "QT_INSTALL_LIBS");
+
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+        let qt_libs_str = qt_libs.to_string_lossy();
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{qt_libs_str}");
         for dir in ["/opt/homebrew/opt/qt/lib", "/usr/local/opt/qt/lib"] {
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+            if dir != qt_libs_str {
+                println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+            }
         }
     }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let qrc = manifest_dir.join("src/ui/resources.qrc");
+    let ui_dir = manifest_dir.join("src/ui");
+    let qrc = ui_dir.join("resources.qrc");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rcc_out = out_dir.join("resources.rcc");
 
-    println!("cargo:rerun-if-changed={}", qrc.display());
-    println!("cargo:rerun-if-changed=src/ui/Assets");
-    println!("cargo:rerun-if-changed=src/ui/Pages");
-    println!("cargo:rerun-if-changed=src/ui/Components");
-    println!("cargo:rerun-if-changed=src/ui/UmbrageStyles");
-    println!("cargo:rerun-if-changed=src/ui/UmbrageUtils");
+    // Emit rerun-if-changed for every file and directory under src/ui so
+    // editing any QML file, asset, or qtquickcontrols2.conf invalidates the
+    // cached resources.rcc (Cargo only checks a directory's own mtime).
+    emit_rerun_if_changed_recursive(&ui_dir);
 
+    // Official Windows Qt builds (win64_msvc2022_64) are compiled without
+    // zstd support, while Linux/macOS host `rcc` defaults to zstd when
+    // cross-compiling. Disabling zstd produces a zlib-compressed .rcc that
+    // every Qt6 runtime can register.
     let status = Command::new(find_rcc())
         .arg("-binary")
+        .arg("--no-zstd")
         .arg(&qrc)
         .arg("-o")
         .arg(&rcc_out)
@@ -136,8 +172,6 @@ fn main() {
 
     assert!(status.success(), "rcc exited with an error: {status}");
 
-    let qt_headers = qt_query(&find_qmake(), "QT_INSTALL_HEADERS");
-    let qt_libs = qt_query(&find_qmake(), "QT_INSTALL_LIBS");
     println!("cargo:rerun-if-changed=src/icon_bridge.rs");
     println!("cargo:rerun-if-changed=src/icon_bridge.h");
     println!("cargo:rerun-if-changed=src/icon_bridge.cpp");
