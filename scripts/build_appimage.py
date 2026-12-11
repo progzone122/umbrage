@@ -4,18 +4,22 @@
 Pipeline:
   1. Ensure prerequisites (cargo, patchelf, strip, rsvg-convert, curl).
   2. Download pinned linuxdeploy, linuxdeploy-plugin-qt and appimagetool.
-  3. cargo build --release.
-  4. Assemble AppDir and run linuxdeploy with the Qt plugin to bundle
+  3. Optionally run unit/integration tests (--test).
+  4. cargo build --release.
+  5. Assemble AppDir and run linuxdeploy with the Qt plugin to bundle
      Qt libraries, plugins and QML modules.
-  5. Package dist/Umbrage-<version>-x86_64.AppImage with appimagetool.
+  6. Package dist/Umbrage-<version>-x86_64.AppImage with appimagetool.
+  7. Optionally run an isolated offscreen smoke test (--smoke-test).
 
 Run from anywhere:  python3 scripts/build_appimage.py
 
 Flags:
   --clean          wipe the release target before building
+  --test           run cargo test --lib --tests before building
   --no-appimage    stop after deploying the AppDir (debugging)
-  --smoke-test     run the AppDir binary with the offscreen platform for a
-                   few seconds to catch missing Qt libs/plugins/QML modules
+  --smoke-test     run the packaged AppImage (or AppRun with --no-appimage)
+                   with the offscreen platform in a clean environment for 15s
+                   to catch missing Qt libs/plugins/QML modules or ABI crashes
 
 The Qt libraries are taken from the host system (qmake on PATH). For an
 AppImage that also runs on older distros, build inside a container based
@@ -28,6 +32,7 @@ import argparse
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -71,10 +76,22 @@ import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Controls.Basic
 import QtQuick.Controls.Fusion
+import QtQuick.Controls.impl
 import QtQuick.Layouts
 import Qt.labs.platform
 Item {}
 """
+
+SMOKE_ERROR_NEEDLES = (
+    "failed to load component",
+    "is not installed",
+    "Logic error:",
+    "QQmlApplicationEngine failed",
+    "Cannot load library",
+    "error while loading shared libraries",
+    "undefined symbol",
+    "Could not find the Qt platform plugin",
+)
 
 
 def log(msg: str) -> None:
@@ -131,6 +148,11 @@ def ensure_tools() -> Path:
         else:
             log(f"Found {name}: {tool}")
     return TOOLS_DIR
+
+
+def cargo_test() -> None:
+    log("Running Rust unit and integration tests")
+    run(["cargo", "test", "--lib", "--tests"], cwd=PROJECT_ROOT)
 
 
 def cargo_build(clean: bool) -> Path:
@@ -252,6 +274,10 @@ def write_qmake_shim() -> str:
         '  "$REAL" -query | sed "s|^QT_INSTALL_PLUGINS:.*|QT_INSTALL_PLUGINS:$FILTERED|"\n'
         "  exit 0\n"
         "fi\n"
+        'if [ "$1" = "-query" ] && [ "$2" = "QT_INSTALL_PLUGINS" ]; then\n'
+        '  echo "$FILTERED"\n'
+        "  exit 0\n"
+        "fi\n"
         'exec "$REAL" "$@"\n'
     )
     shim.chmod(0o755)
@@ -320,7 +346,11 @@ def ensure_qt_extra() -> None:
         )
 
     qml_src = qt_install_qml()
-    for rel in ("QtQuick/Controls/Basic", "QtQuick/Controls/Fusion"):
+    for rel in (
+        "QtQuick/Controls/Basic",
+        "QtQuick/Controls/Fusion",
+        "QtQuick/Controls/impl",
+    ):
         dest = qml_dest / rel
         if dest.is_dir():
             continue
@@ -385,24 +415,68 @@ def write_apprun() -> None:
     log(f"AppRun wrapper written: {apprun}")
 
 
-def smoke_test() -> None:
-    binary = APPDIR / "usr" / "bin" / "umbrage"
-    env = os.environ.copy()
+def smoke_test(target_executable: Path) -> None:
+    """Launch the packaged AppImage (or AppRun) in a clean environment without
+    the container/host Qt paths so missing bundled libraries or ABI mismatches
+    fail immediately.
+    """
+    strip_vars = {
+        "LD_LIBRARY_PATH",
+        "QT_PLUGIN_PATH",
+        "QML_IMPORT_PATH",
+        "QML2_IMPORT_PATH",
+        "QT_QPA_PLATFORMTHEME",
+        "QMAKE",
+        "RCC",
+        "QT_VERSION",
+        "QT_ROOT_DIR",
+        "QTDIR",
+        "QT_DIR",
+        "QT6_DIR",
+    }
+    env = {k: v for k, v in os.environ.items() if k not in strip_vars}
+    if "PATH" in env:
+        env["PATH"] = os.pathsep.join(
+            p for p in env["PATH"].split(os.pathsep) if "/Qt/" not in p
+        )
     env["QT_QPA_PLATFORM"] = "offscreen"
-    log("Smoke test: launching with QT_QPA_PLATFORM=offscreen for 15s")
-    proc = subprocess.run(
-        ["timeout", "15", str(binary)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+
+    log(
+        f"Smoke test: launching {target_executable.name} with QT_QPA_PLATFORM=offscreen for 15s"
     )
-    output = proc.stdout + proc.stderr
-    for needle in ("failed to load component", "is not installed"):
+    proc = subprocess.Popen(
+        [str(target_executable)],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    timed_out = False
+    try:
+        stdout, stderr = proc.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = proc.communicate()
+
+    output = (stdout or "") + (stderr or "")
+    for needle in SMOKE_ERROR_NEEDLES:
         if needle in output:
             die(f"smoke test failed: {needle!r} found in app output:\n{output[-2000:]}")
-    if proc.returncode == 124:
-        log("Smoke test passed: app stayed alive for 15s without QML errors")
+    if timed_out:
+        log("Smoke test passed: app stayed alive for 15s without Qt/QML errors")
     elif proc.returncode == 0:
         log("Smoke test finished: app exited cleanly")
     else:
@@ -429,7 +503,7 @@ def run_appimagetool(tools: Path) -> Path:
         cwd=PROJECT_ROOT,
         env=env,
     )
-    if not output.exists():
+    if not output.exists() or output.stat().st_size == 0:
         die("appimagetool did not produce the AppImage")
     log(f"AppImage: {output}")
     return output
@@ -438,6 +512,7 @@ def run_appimagetool(tools: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Umbrage as a Linux AppImage")
     parser.add_argument("--clean", action="store_true")
+    parser.add_argument("--test", action="store_true")
     parser.add_argument("--no-appimage", action="store_true")
     parser.add_argument("--smoke-test", action="store_true")
     args = parser.parse_args()
@@ -446,6 +521,9 @@ def main() -> int:
         die(f"unsupported architecture: {platform.machine()}")
 
     tools = ensure_tools()
+    if args.test:
+        cargo_test()
+
     exe = cargo_build(args.clean)
 
     desktop, icon, stub_dir = prepare_appdir(exe)
@@ -454,14 +532,15 @@ def main() -> int:
     deploy_deps(tools)
     write_apprun()
 
-    if args.smoke_test:
-        smoke_test()
-
     if args.no_appimage:
+        if args.smoke_test:
+            smoke_test(APPDIR / "AppRun")
         log(f"AppDir ready: {APPDIR}")
         return 0
 
-    run_appimagetool(tools)
+    appimage = run_appimagetool(tools)
+    if args.smoke_test:
+        smoke_test(appimage)
     return 0
 
 
