@@ -157,8 +157,13 @@ fn main() {
     // cached resources.rcc (Cargo only checks a directory's own mtime).
     emit_rerun_if_changed_recursive(&ui_dir);
 
+    // Official Windows Qt builds (win64_msvc2022_64) are compiled without
+    // zstd support, while Linux/macOS host `rcc` defaults to zstd when
+    // cross-compiling. Disabling zstd produces a zlib-compressed .rcc that
+    // every Qt6 runtime can register.
     let status = Command::new(find_rcc())
         .arg("-binary")
+        .arg("--no-zstd")
         .arg(&qrc)
         .arg("-o")
         .arg(&rcc_out)
