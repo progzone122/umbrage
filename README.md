@@ -4,7 +4,7 @@
 
 [English](./README.md) | [Русский](./README_ru.md)
 
-Umbrage is a cross-platform GUI tool for working with MediaTek SOC-based devices, built on top of the [penumbra](https://github.com/shomykohai/penumbra) core.
+Umbrage is a cross-platform GUI tool for working with MediaTek SOC-based devices, built on top of the [penumbra](https://github.com/shomykohai/penumbra) v2.0 core.
 
 The project aims to make routine and complex tasks such as bootloader unlocking or flashing as simple and accessible to everyone as possible, eliminating the need to deal with the terminal and scripts.
 
@@ -50,10 +50,23 @@ This allows unlocking the bootloader on vulnerable devices with a single click.
 
 Umbrage provides a convenient tool for working with device memory, allowing you to backup (dump) and write individual partitions in just a few clicks.
 
-<div style="display: flex; flex-wrap: wrap;">
-    <img src="./docs/screenshots/8.png" alt="Umbrage screenshot 8" width="500">
-    <img src="./docs/screenshots/10.png" alt="Umbrage screenshot 10" width="500">
-</div>
+<img src="./docs/screenshots/8.png" alt="Umbrage screenshot 8" width="500">
+
+### Raw read and write
+
+For advanced users, Umbrage implements the most convenient raw read and write mode among GSM tools. Write and dump device memory blocks at the exact addresses you need!
+
+Even if the DA file doesn't allow writing to partitions, there's a high chance you'll still be able to interact with memory thanks to this feature.
+
+> Test, break, debug!
+
+<img src="./docs/screenshots/13.png" alt="Umbrage screenshot 13" width="500">
+
+### Rebooting into different modes
+
+Reboot your device straight into Normal, Home Screen, Fastboot, Meta, or Test modes in a single click without any extra hassle.
+
+<img src="./docs/screenshots/12.png" alt="Umbrage screenshot 12" width="500">
 
 ### Scatter file support
 
@@ -63,27 +76,9 @@ Use the same scatter files and instructions as in SP Flash Tool, straight in Umb
 
 ## Installation
 
-### Linux
+### Linux / macOS
 
-Download the [latest release](https://github.com/progzone122/umbrage/releases), run Umbrage in the terminal and simply follow the on-screen instructions!
-
-```shell
-./umbrage-linux.AppImage
-```
-
-### macOS
-
-1. Install qt6
-
-```shell
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && brew install qt
-```
-
-2. Download the [latest release](https://github.com/progzone122/umbrage/releases), run Umbrage in the terminal and simply follow the on-screen instructions!
-
-```shell
-./umbrage-macos-arm
-```
+Download the [latest release](https://github.com/progzone122/umbrage/releases), run Umbrage, and simply follow the on-screen instructions!
 
 ### Microslop Windows
 
@@ -91,13 +86,14 @@ Download the [latest release](https://github.com/progzone122/umbrage/releases), 
 >
 > **Using Windows is strongly NOT recommended!**
 
-Umbrage currently does not provide ready-made Windows binaries, **because making this f***ing slop system work properly with MediaTek devices is a souls-like game on hardcore mode.**
+Umbrage provides ready-made binaries for Windows, BUT THESE BUILDS ARE NOT THOROUGHLY TESTED!!!
 
-**DO NOT USE WINDOWS! ONLY IF YOU'RE A MASOCHIST! DON'T CRY LATER!**
+**Making this f\*\*\*ing slop system work properly with MediaTek devices is a souls-like game on hardcore mode.**
+So please don't expect me to fix your issues quickly (or at all).
 
-If you've still decided to suffer - [compile](CONTRIBUTING.md) `umbrage-setup.exe` from source and run it to install Umbrage.
+**PLEASE DO NOT USE WINDOWS! ONLY IF YOU'RE A MASOCHIST! DON'T CRY LATER!**
 
-**A suitable driver for the MediaTek USB interface is not installed automatically.**
+**Since a suitable driver is not installed out of the box on Windows, you need to do it manually.**
 
 Install **WinUSB** once via [Zadig](https://zadig.akeo.ie/):
 
