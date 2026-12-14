@@ -1613,7 +1613,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 [[package]]
 name = "penumbra-macros"
 version = "0.1.0"
-source = "git+https://github.com/umbrage-org/umbrage-penumbra?rev=ef179fd#ef179fd52bf0dd1ed65d0df4c3b256e668fbf93e"
+source = "git+https://github.com/umbrage-org/umbrage-penumbra?rev=ef179fd#ef179fd304e1f583e8314b6af7aad1de49bce750"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1624,7 +1624,7 @@ dependencies = [
 [[package]]
 name = "penumbra-mtk"
 version = "2.0.0"
-source = "git+https://github.com/umbrage-org/umbrage-penumbra?rev=ef179fd#ef179fd52bf0dd1ed65d0df4c3b256e668fbf93e"
+source = "git+https://github.com/umbrage-org/umbrage-penumbra?rev=ef179fd#ef179fd304e1f583e8314b6af7aad1de49bce750"
 dependencies = [
  "acon",
  "crc32fast",
