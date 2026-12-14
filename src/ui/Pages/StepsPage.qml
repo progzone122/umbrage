@@ -35,6 +35,8 @@ StackView {
             title: "Download Agent",
             text: "Select the DA file to be used during interactions with the device.",
             image: "qrc:/assets/da_icon.svg",
+            acceptsFile: true,
+            dropTitle: "Drop Download Agent file",
             buttons: [
                 {
                     text: "Choose file",
@@ -49,6 +51,8 @@ StackView {
             title: "Auth File",
             text: "Select the auth file if DAA is enabled in device.",
             image: "qrc:/assets/auth_icon.svg",
+            acceptsFile: true,
+            dropTitle: "Drop Auth file",
             buttons: [
                 {
                     text: "Choose file",
@@ -70,6 +74,8 @@ StackView {
             title: "Preloader File",
             text: "Do you have a preloader dump from your device?\nIt can be used for certain exploits.",
             image: "qrc:/assets/preloader_icon.svg",
+            acceptsFile: true,
+            dropTitle: "Drop Preloader file",
             buttons: [
                 {
                     text: "Choose file",
@@ -97,15 +103,18 @@ StackView {
     Component.onCompleted: pushStep(0)
 
     function pushStep(step) {
+        var stepData = stepStack.steps[step];
         var page = stepComponent.createObject(stepStack, {
             step: step,
-            stepTitle: stepStack.steps[step].title,
-            stepText: stepStack.steps[step].text,
-            stepImage: stepStack.steps[step].image,
+            stepTitle: stepData.title,
+            stepText: stepData.text,
+            stepImage: stepData.image,
+            acceptsFile: Boolean(stepData.acceptsFile),
+            dropTitle: stepData.dropTitle || "",
             isLastStep: step === stepStack.steps.length - 1
         });
 
-        page.buttons = stepStack.steps[step].buttons;
+        page.buttons = stepData.buttons;
         page.nextRequested.connect(function (nextStep) {
             stepStack.pushStep(nextStep);
         });
