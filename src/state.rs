@@ -209,6 +209,15 @@ impl AppState {
     pub(crate) fn export_finished(&mut self, success: bool, message: String);
 
     #[qsignal]
+    pub(crate) fn template_imported(&mut self, template: serde_json::Value);
+
+    #[qsignal]
+    pub(crate) fn template_import_failed(&mut self, message: String);
+
+    #[qsignal]
+    pub(crate) fn template_files_classified(&mut self, result: serde_json::Value);
+
+    #[qsignal]
     pub(crate) fn bootloader_lock_finished(&mut self, success: bool, message: String);
 
     #[qsignal]
@@ -308,6 +317,31 @@ impl AppState {
     #[qslot]
     fn export_result(&mut self, success: bool, message: String) {
         callbacks::export::export_result(self, success, message);
+    }
+
+    #[qslot]
+    fn import_template_file(&mut self, path: String) {
+        callbacks::export::import_template_file(self, path);
+    }
+
+    #[qslot]
+    fn template_import_result(
+        &mut self,
+        success: bool,
+        template: serde_json::Value,
+        error: String,
+    ) {
+        callbacks::export::template_import_result(self, success, template, error);
+    }
+
+    #[qslot]
+    fn classify_template_files(&mut self, paths: serde_json::Value) {
+        callbacks::export::classify_template_files(self, paths);
+    }
+
+    #[qslot]
+    fn template_files_classified_result(&mut self, result: serde_json::Value) {
+        callbacks::export::template_files_classified_result(self, result);
     }
 
     #[qslot]

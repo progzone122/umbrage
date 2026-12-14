@@ -21,6 +21,9 @@ Item {
     /// Primary heading shown inside the drop zone.
     property string title: qsTr("Drop file here")
 
+    /// Typographic level passed to `UText` for the primary heading ("title", "body", "label", "small").
+    property string titleLevel: "title"
+
     /// Secondary hint shown below the title.
     property string hint: qsTr("Release to select")
 
@@ -227,7 +230,7 @@ Item {
             id: content
 
             anchors.centerIn: parent
-            width: Math.min(parent.width - Styles.spacing * 4, 420)
+            width: Math.max(0, Math.min(parent.width - Styles.spacing * 2, 420))
             spacing: Styles.spacing / 2
 
             ColorImage {
@@ -244,7 +247,7 @@ Item {
 
             UText {
                 Layout.fillWidth: true
-                level: "title"
+                level: root.titleLevel
                 centered: true
                 text: (root.dragging && root.activeTitle !== "") ? root.activeTitle : root.title
             }

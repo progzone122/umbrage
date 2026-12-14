@@ -358,6 +358,12 @@ Page {
                             page.selectedVersion = page.versions[index];
                             exportStack.push(exportVersionComponent);
                         }
+                        onTemplateImported: function (imported) {
+                            page.applyImportedTemplate(imported);
+                        }
+                        onVersionFromFilesRequested: function (classified) {
+                            page.addVersionWithFiles(classified);
+                        }
                     }
                 }
 
@@ -489,29 +495,69 @@ Page {
 
     // Appends a blank template version and opens it for editing.
     function addVersion() {
+        page.addVersionWithFiles(null);
+    }
+
+    // Appends a template version pre-filled from classified dropped files
+    // (or blank when `classified` is null) and opens it for editing.
+    function addVersionWithFiles(classified) {
         var entry = {
             name: "",
             description: "",
             da: {
-                path: "",
+                path: classified && classified.da ? classified.da : "",
                 name: "",
                 sha256: ""
             },
             auth: {
-                path: "",
+                path: classified && classified.auth ? classified.auth : "",
                 name: "",
                 sha256: ""
             },
             preloader: {
-                path: "",
+                path: classified && classified.preloader ? classified.preloader : "",
                 name: "",
                 sha256: ""
             },
-            default: false
+            default: page.versions.length === 0 && classified !== null
         };
         page.versions = page.versions.concat([entry]);
         page.selectedVersion = entry;
         exportStack.push(exportVersionComponent);
+    }
+
+    // Populates the export form from a dropped `meta.yml` template.
+    function applyImportedTemplate(imported) {
+        if (!imported)
+            return;
+        page.codename = imported.codename || "";
+        page.vendor = imported.vendor || "";
+        page.model = imported.model || "";
+        var list = imported.versions || [];
+        page.versions = list.map(function (v) {
+            return {
+                name: v.name || "",
+                description: v.description || "",
+                da: page.importedFileSlot(v.da),
+                auth: page.importedFileSlot(v.auth),
+                preloader: page.importedFileSlot(v.preloader),
+                default: !!v.default
+            };
+        });
+    }
+
+    function importedFileSlot(slot) {
+        if (!slot)
+            return {
+                path: "",
+                name: "",
+                sha256: ""
+            };
+        return {
+            path: slot.path || "",
+            name: slot.name || "",
+            sha256: slot.sha256 || ""
+        };
     }
 
     // Removes the version at `index` and re-assigns a fresh array so the

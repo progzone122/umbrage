@@ -26,6 +26,8 @@ Item {
     signal versionSelected(int index)
     signal addVersionRequested
     signal removeVersionRequested(int index)
+    signal templateImported(var imported)
+    signal versionFromFilesRequested(var classified)
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -67,6 +69,7 @@ Item {
                 }
 
                 UInputField {
+                    id: codenameField
                     Layout.fillWidth: true
                     title: "Codename"
                     placeholder: "penangf"
@@ -79,6 +82,7 @@ Item {
                     spacing: Styles.spacing
 
                     UInputField {
+                        id: vendorField
                         Layout.fillWidth: true
                         title: "Vendor"
                         placeholder: "Motorola"
@@ -87,6 +91,7 @@ Item {
                     }
 
                     UInputField {
+                        id: modelField
                         Layout.fillWidth: true
                         title: "Model"
                         placeholder: "G13/G23"
@@ -133,6 +138,13 @@ Item {
                             root.removeVersionRequested(index);
                         }
                     }
+
+                    UText {
+                        Layout.fillWidth: true
+                        level: "small"
+                        color: Qt.lighter(Styles.surfaceForeground, 0.7)
+                        text: qsTr("Drag&drop meta.yml to import, or DA / Auth / Preloader files to add a version")
+                    }
                 }
 
                 UButton {
@@ -145,6 +157,31 @@ Item {
 
                     onClicked: root.openExportDialog()
                 }
+            }
+        }
+    }
+
+    UDropZone {
+        id: dropZone
+
+        anchors.fill: parent
+        anchors.margins: Styles.spacing / 2
+        z: 10
+
+        enabled: root.visible && (!root.StackView.view || root.StackView.status === StackView.Active)
+        multiple: true
+        title: qsTr("Drop template or firmware files")
+        hint: qsTr("Drop meta.yml to import, or DA / Auth / Preloader files to add a version")
+        iconSource: "qrc:/assets/template-icon.svg"
+
+        onFilesDropped: function (fileUrls) {
+            if (!fileUrls || fileUrls.length === 0)
+                return;
+
+            if (fileUrls.length === 1 && root.isYamlFile(fileUrls[0])) {
+                AppState.importTemplateFile(fileUrls[0]);
+            } else {
+                AppState.classifyTemplateFiles(fileUrls);
             }
         }
     }
@@ -174,6 +211,36 @@ Item {
             }
             exportResultDialog.open();
         }
+        function onTemplateImported(imported) {
+            if (!root.visible)
+                return;
+            root.codename = imported.codename || "";
+            root.vendor = imported.vendor || "";
+            root.model = imported.model || "";
+            codenameField.value = root.codename;
+            vendorField.value = root.vendor;
+            modelField.value = root.model;
+            root.templateImported(imported);
+        }
+        function onTemplateImportFailed(message) {
+            if (!root.visible)
+                return;
+            exportResultDialog.title = qsTr("Import failed");
+            exportResultDialog.description = message;
+            exportResultDialog.open();
+        }
+        function onTemplateFilesClassified(result) {
+            if (!root.visible)
+                return;
+            var matched = (result && ((result.da && result.da !== "") || (result.auth && result.auth !== "") || (result.preloader && result.preloader !== "")));
+            if (matched) {
+                root.versionFromFilesRequested(result);
+            } else {
+                exportResultDialog.title = qsTr("Unrecognized files");
+                exportResultDialog.description = qsTr("Could not identify DA, Auth, or Preloader files. Drop a meta.yml template or MediaTek firmware files.");
+                exportResultDialog.open();
+            }
+        }
     }
 
     ModalDialog {
@@ -186,6 +253,11 @@ Item {
         confirmText: qsTr("Close")
 
         onConfirmed: exportResultDialog.close()
+    }
+
+    function isYamlFile(url) {
+        var plain = Utils.stripFileScheme(String(url)).toLowerCase();
+        return plain.endsWith(".yml") || plain.endsWith(".yaml");
     }
 
     // The save dialog suggests this file name, built from the codename.

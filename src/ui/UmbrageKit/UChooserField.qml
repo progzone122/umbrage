@@ -29,6 +29,11 @@ ColumnLayout {
         })
     /// Chooser button icon
     property string icon: "qrc:/assets/da_icon.svg"
+    /// Enables dropping a local file directly onto the chooser field.
+    /// Defaults to true for open-file pickers and false for save-file pickers.
+    property bool acceptDrop: root.fileMode === FileDialog.OpenFile
+    /// Optional extension filter passed through to `UDropZone`.
+    property var acceptedExtensions: []
 
     UText {
         level: "title"
@@ -73,6 +78,27 @@ ColumnLayout {
                 fileDialog.currentFile = dir + "/" + root.defaultFileName;
             }
             fileDialog.open();
+        }
+
+        UDropZone {
+            anchors.fill: parent
+            z: 10
+
+            enabled: root.acceptDrop
+            alwaysVisible: false
+            radius: input.radius
+            title: qsTr("Drop here")
+            titleLevel: "small"
+            hint: ""
+            acceptedExtensions: root.acceptedExtensions
+
+            onFileDropped: function (fileUrl) {
+                root.value = {
+                    path: fileUrl,
+                    name: "",
+                    sha256: ""
+                };
+            }
         }
     }
 
