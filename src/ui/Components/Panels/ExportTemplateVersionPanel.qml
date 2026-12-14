@@ -72,16 +72,22 @@ Item {
                 UChooserField {
                     id: daChooser
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
                     title: "DA"
                     icon: "qrc:/assets/da_icon.svg"
+                    clearable: true
                     value: root.version.da
                     onValueChanged: root.version.da = value
                 }
                 UChooserField {
                     id: authChooser
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
                     title: "Auth"
                     icon: "qrc:/assets/auth_icon.svg"
+                    clearable: true
                     value: root.version.auth
                     onValueChanged: root.version.auth = value
                 }
@@ -89,8 +95,11 @@ Item {
                 UChooserField {
                     id: preloaderChooser
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 0
                     title: "Preloader"
                     icon: "qrc:/assets/preloader_icon.svg"
+                    clearable: true
                     value: root.version.preloader
                     onValueChanged: root.version.preloader = value
                 }
