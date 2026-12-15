@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Qt.labs.platform
 import umbrage
+import UmbrageStyles 1.0
 import UmbrageKit 1.0
 
 Page {
@@ -17,6 +18,12 @@ Page {
 
     // On the last step goNext() emits finishedRequested() instead.
     property bool isLastStep: false
+
+    // Enables drag-and-drop file selection on this step.
+    property bool acceptsFile: false
+    property string dropTitle: ""
+    // Allows showing the drop zone manually instead of only during drag.
+    property bool showDropZone: false
 
     // Buttons supplied as { text, onClicked }.
     property var buttons: []
@@ -57,6 +64,7 @@ Page {
             }
 
             RowLayout {
+                Layout.fillWidth: true
                 spacing: 10
 
                 Repeater {
@@ -68,7 +76,33 @@ Page {
                         onClicked: modelData.onClicked(page)
                     }
                 }
+
+                UText {
+                    visible: page.acceptsFile
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.fillWidth: true
+                    level: "small"
+                    color: Qt.lighter(Styles.surfaceForeground, 0.7)
+                    text: qsTr("or drag&drop file here")
+                }
             }
+        }
+    }
+
+    UDropZone {
+        id: dropZone
+
+        anchors.fill: parent
+        z: 10
+
+        enabled: page.acceptsFile && (!page.StackView.view || page.StackView.status === StackView.Active)
+        alwaysVisible: page.showDropZone
+        title: page.dropTitle !== "" ? page.dropTitle : qsTr("Drop file here")
+        hint: qsTr("Release to select")
+        iconSource: page.stepImage
+
+        onFileDropped: function (fileUrl) {
+            page.selectFile(fileUrl);
         }
     }
 
@@ -79,11 +113,17 @@ Page {
         fileMode: FileDialog.OpenFile
 
         onAccepted: {
-            page.setCurrentFile(fileDialog.file.toString());
-            console.log("index: " + fileDialog.step);
-            console.log("File selected: " + fileDialog.file.toString());
-            page.goNext();
+            page.selectFile(fileDialog.file.toString());
         }
+    }
+
+    function selectFile(path) {
+        if (!path)
+            return;
+        page.setCurrentFile(path);
+        console.log("index: " + page.step);
+        console.log("File selected: " + path);
+        page.goNext();
     }
 
     function goNext() {

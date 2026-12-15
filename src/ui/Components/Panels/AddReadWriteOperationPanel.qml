@@ -147,8 +147,16 @@ Item {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.filePath !== "" || root.validationError !== "" || root.rangeValid
+                visible: (root.action === "write" && root.filePath === "") || root.filePath !== "" || root.validationError !== "" || root.rangeValid
                 spacing: 4
+
+                UText {
+                    Layout.fillWidth: true
+                    visible: root.action === "write" && root.filePath === ""
+                    level: "small"
+                    color: Qt.lighter(Styles.surfaceForeground, 0.7)
+                    text: qsTr("Or drag&drop input file here")
+                }
 
                 UText {
                     Layout.fillWidth: true
@@ -192,6 +200,27 @@ Item {
 
                 onClicked: root.save()
             }
+        }
+    }
+
+    UDropZone {
+        id: dropZone
+
+        anchors.fill: parent
+        anchors.margins: Styles.spacing / 2
+        z: 10
+
+        enabled: root.action === "write" && root.visible && (!root.StackView.view || root.StackView.status === StackView.Active)
+        title: qsTr("Drop input file")
+        hint: qsTr("Release to select file to write")
+        iconSource: fileChooser.icon
+
+        onFileDropped: function (fileUrl) {
+            fileChooser.value = {
+                path: fileUrl,
+                name: "",
+                sha256: ""
+            };
         }
     }
 

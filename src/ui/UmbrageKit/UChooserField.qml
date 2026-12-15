@@ -29,50 +29,140 @@ ColumnLayout {
         })
     /// Chooser button icon
     property string icon: "qrc:/assets/da_icon.svg"
+    /// Enables dropping a local file directly onto the chooser field.
+    /// Defaults to true for open-file pickers and false for save-file pickers.
+    property bool acceptDrop: root.fileMode === FileDialog.OpenFile
+    /// Optional extension filter passed through to `UDropZone`.
+    property var acceptedExtensions: []
+    /// Shows an inline clear (`x`) button over the field whenever a file is selected.
+    property bool clearable: false
+
+    readonly property bool hasValue: Boolean(root.value && (root.value.path || root.value.name))
+
+    function clearValue() {
+        root.value = {
+            path: "",
+            name: "",
+            sha256: ""
+        };
+    }
 
     UText {
         level: "title"
         text: root.title
     }
 
-    UButton {
-        id: input
-
+    Item {
         Layout.fillWidth: true
         Layout.preferredHeight: 44
         Layout.alignment: Qt.AlignTop
 
-        backgroundColor: Styles.surfaceHigh
-        radius: Styles.radiusMedium
+        UButton {
+            id: input
 
-        iconDisplay: Button.TextBesideIcon
-        iconPath: root.icon
-        text: {
-            if (root.value && root.value.path)
-                return Utils.baseName(root.value.path);
-            if (root.value && root.value.name)
-                return root.value.name;
-            return root.placeholder;
+            anchors.fill: parent
+            clip: true
+
+            backgroundColor: Styles.surfaceHigh
+            radius: Styles.radiusMedium
+
+            iconDisplay: Button.TextBesideIcon
+            iconPath: root.icon
+            text: {
+                if (root.value && root.value.path)
+                    return Utils.baseName(root.value.path);
+                if (root.value && root.value.name)
+                    return root.value.name;
+                return root.placeholder;
+            }
+
+            contentAlignment: Qt.AlignLeft
+
+            font.pixelSize: 16
+            font.weight: 600
+
+            padding: 12
+            rightPadding: (root.clearable && root.hasValue) ? 38 : 12
+
+            activeFocusOnTab: true
+
+            onClicked: {
+                if (root.fileMode === FileDialog.SaveFile && root.defaultFileName !== "") {
+                    var dir = StandardPaths.writableLocation(StandardPaths.DocumentsLocation);
+                    if (dir === "")
+                        dir = StandardPaths.writableLocation(StandardPaths.HomeLocation);
+                    fileDialog.folder = dir;
+                    fileDialog.currentFile = dir + "/" + root.defaultFileName;
+                }
+                fileDialog.open();
+            }
         }
 
-        contentAlignment: Qt.AlignLeft
+        Rectangle {
+            id: clearButton
 
-        font.pixelSize: 16
-        font.weight: 600
+            visible: root.clearable && root.hasValue
+            z: 2
 
-        padding: 12
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
 
-        activeFocusOnTab: true
+            width: 24
+            height: 24
+            radius: width / 2
 
-        onClicked: {
-            if (root.fileMode === FileDialog.SaveFile && root.defaultFileName !== "") {
-                var dir = StandardPaths.writableLocation(StandardPaths.DocumentsLocation);
-                if (dir === "")
-                    dir = StandardPaths.writableLocation(StandardPaths.HomeLocation);
-                fileDialog.folder = dir;
-                fileDialog.currentFile = dir + "/" + root.defaultFileName;
+            color: clearMouse.pressed ? Qt.darker(Styles.surface, 1.15) : clearMouse.containsMouse ? Styles.surface : Qt.rgba(Styles.background.r, Styles.background.g, Styles.background.b, 0.35)
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 10
+                height: 1.8
+                radius: 1
+                rotation: 45
+                antialiasing: true
+                color: Styles.surfaceForeground
             }
-            fileDialog.open();
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 10
+                height: 1.8
+                radius: 1
+                rotation: -45
+                antialiasing: true
+                color: Styles.surfaceForeground
+            }
+
+            MouseArea {
+                id: clearMouse
+
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.clearValue()
+            }
+        }
+
+        UDropZone {
+            anchors.fill: parent
+            z: 10
+
+            enabled: root.acceptDrop
+            alwaysVisible: false
+            radius: input.radius
+            title: qsTr("Drop here")
+            titleLevel: "small"
+            hint: ""
+            acceptedExtensions: root.acceptedExtensions
+
+            onFileDropped: function (fileUrl) {
+                root.value = {
+                    path: fileUrl,
+                    name: "",
+                    sha256: ""
+                };
+            }
         }
     }
 
