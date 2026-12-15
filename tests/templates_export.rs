@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use umbrage::templates::export::{
     ExportFile, ExportFiles, ExportPayload, ExportVersion, FirmwareFileKind, build_yaml,
@@ -8,7 +9,12 @@ use umbrage::templates::export::{
 /// Writes `content` to a unique temp file and returns its path. The basename
 /// is what ends up in the YAML, so the directory can be anything.
 fn temp_file(name: &str, content: &[u8]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("umbrage-export-test-{}", std::process::id()));
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "umbrage-export-test-{}-{id}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, content).unwrap();
