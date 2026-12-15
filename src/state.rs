@@ -3,10 +3,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use qtbridge::qobject;
+use qtbridge::{QmlObject, qobject};
 
 use crate::callbacks;
 use crate::callbacks::device::DeviceCommand;
+use crate::icon_bridge;
+use crate::logs;
 
 // Keep in sync with the page constants in Main.qml.
 #[repr(u8)]
@@ -379,6 +381,37 @@ impl AppState {
     #[qslot]
     pub(crate) fn append_log(&mut self, message: String) {
         callbacks::device::append_log(self, message);
+    }
+
+    #[qslot]
+    fn init_log_sink(&mut self) {
+        let pending = logs::attach_invoker(self.get_qml_method_invoker());
+        if !pending.is_empty() {
+            for line in pending {
+                logs::push_line(&mut self.logs, line);
+            }
+            self.logs_changed();
+        }
+    }
+
+    #[qslot]
+    fn append_raw_log(&mut self, line: String) {
+        logs::push_line(&mut self.logs, line);
+        self.logs_changed();
+    }
+
+    #[qslot]
+    fn clear_logs(&mut self) {
+        if !self.logs.is_empty() {
+            self.logs.clear();
+            self.logs_changed();
+        }
+    }
+
+    #[qslot]
+    fn copy_logs(&mut self) {
+        let text = self.logs.join("\n");
+        icon_bridge::set_clipboard_text(&text);
     }
 
     #[qslot]

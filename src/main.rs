@@ -31,15 +31,5 @@ fn main() {
 
 fn init_logger() {
     let verbose = env::args().any(|arg| arg == "-v" || arg == "--verbose");
-    let level = if verbose {
-        log::LevelFilter::Trace
-    } else {
-        log::LevelFilter::Info
-    };
-
-    env_logger::Builder::new()
-        .filter_level(level)
-        .filter_module("nusb", log::LevelFilter::Off)
-        .target(env_logger::Target::Stdout)
-        .init();
+    logs::init(verbose);
 }
