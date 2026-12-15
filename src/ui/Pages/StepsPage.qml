@@ -125,4 +125,18 @@ StackView {
 
         push(page);
     }
+
+    function goToStep(step) {
+        if (currentItem && currentItem.step === step)
+            return;
+
+        var existing = find(function (item) {
+            return item.step === step;
+        });
+        if (existing) {
+            pop(existing);
+        } else {
+            pushStep(step);
+        }
+    }
 }

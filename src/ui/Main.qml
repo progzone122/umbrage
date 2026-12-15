@@ -57,6 +57,9 @@ ApplicationWindow {
         TopPanel {
             Layout.fillWidth: true
             show_step_badges: AppState.page == root.pageSteps
+            onDaClicked: stack.currentItem.goToStep(1)
+            onAuthClicked: stack.currentItem.goToStep(2)
+            onPreloaderClicked: stack.currentItem.goToStep(3)
         }
 
         StackLayout {
