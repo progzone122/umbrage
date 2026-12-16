@@ -21,11 +21,13 @@ RUN set -eu; \
     apt_opts="-o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 -o Acquire::BrokenProxy=true"; \
     cp /etc/apt/sources.list /tmp/sources.list.orig; \
     updated=0; \
-    for mirror in "" "azure.archive.ubuntu.com" "mirrors.edge.kernel.org"; do \
+    for mirror in "azure.archive.ubuntu.com" "" "mirrors.edge.kernel.org"; do \
         cp /tmp/sources.list.orig /etc/apt/sources.list; \
         if [ -n "$mirror" ]; then \
-            echo "Falling back to Ubuntu mirror: $mirror" >&2; \
-            sed -Ei "s|http://(archive|security)\.ubuntu\.com/ubuntu|http://${mirror}/ubuntu|g" /etc/apt/sources.list; \
+            echo "Trying Ubuntu mirror: $mirror" >&2; \
+            sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu#http://${mirror}/ubuntu#g" /etc/apt/sources.list; \
+        else \
+            echo "Trying default Ubuntu mirrors" >&2; \
         fi; \
         rm -rf /var/lib/apt/lists/*; \
         if apt-get $apt_opts update; then \

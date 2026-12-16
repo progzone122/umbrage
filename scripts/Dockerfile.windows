@@ -22,11 +22,13 @@ RUN set -eu; \
     sources=/etc/apt/sources.list.d/ubuntu.sources; \
     cp "$sources" /tmp/ubuntu.sources.orig; \
     updated=0; \
-    for mirror in "" "azure.archive.ubuntu.com" "mirrors.edge.kernel.org"; do \
+    for mirror in "azure.archive.ubuntu.com" "" "mirrors.edge.kernel.org"; do \
         cp /tmp/ubuntu.sources.orig "$sources"; \
         if [ -n "$mirror" ]; then \
-            echo "Falling back to Ubuntu mirror: $mirror" >&2; \
-            sed -Ei "s|http://(archive|security)\.ubuntu\.com/ubuntu|http://${mirror}/ubuntu|g" "$sources"; \
+            echo "Trying Ubuntu mirror: $mirror" >&2; \
+            sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu#http://${mirror}/ubuntu#g" "$sources"; \
+        else \
+            echo "Trying default Ubuntu mirrors" >&2; \
         fi; \
         rm -rf /var/lib/apt/lists/*; \
         if apt-get $apt_opts update; then \
