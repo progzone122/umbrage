@@ -129,6 +129,18 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
 
+            USwitch {
+                id: verboseSwitch
+                text: qsTr("Verbose")
+                checked: AppState.verbose_logs
+                onToggled: {
+                    AppState.setVerboseLogs(checked);
+                    checked = Qt.binding(function() {
+                        return AppState.verbose_logs;
+                    });
+                }
+            }
+
             UButton {
                 text: root.copied ? qsTr("Copied") : qsTr("Copy")
                 disabled: !root.hasLogs

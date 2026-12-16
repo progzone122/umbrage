@@ -28,6 +28,7 @@ pub struct AppState {
     pub(crate) auth_file: String,
     pub(crate) preloader_file: String,
     pub(crate) logs: Vec<String>,
+    pub(crate) verbose_logs: bool,
     pub(crate) repo: serde_json::Value,
     pub(crate) connected: bool,
     pub(crate) device_present: bool,
@@ -64,6 +65,11 @@ impl AppState {
         Notify = preloader_file_changed
     );
     qproperty!("logs", Member = logs, Notify = logs_changed);
+    qproperty!(
+        "verbose_logs",
+        Member = verbose_logs,
+        Notify = verbose_logs_changed
+    );
     qproperty!("repo", Member = repo, Notify = repo_changed);
     qproperty!("connected", Member = connected, Notify = connected_changed);
     qproperty!(
@@ -146,6 +152,9 @@ impl AppState {
 
     #[qsignal]
     pub(crate) fn logs_changed(&mut self);
+
+    #[qsignal]
+    pub(crate) fn verbose_logs_changed(&mut self);
 
     #[qsignal]
     pub(crate) fn repo_changed(&mut self);
@@ -415,6 +424,16 @@ impl AppState {
     }
 
     #[qslot]
+    fn set_verbose_logs(&mut self, enabled: bool) {
+        if self.verbose_logs == enabled {
+            return;
+        }
+        self.verbose_logs = enabled;
+        logs::set_verbose(enabled);
+        self.verbose_logs_changed();
+    }
+
+    #[qslot]
     fn connection_finished(
         &mut self,
         success: bool,
@@ -531,6 +550,7 @@ impl Default for AppState {
             page: Page::Steps as u8,
             skip_conn_page: env::args().any(|arg| arg == "--skip-conn"),
             logs: Vec::new(),
+            verbose_logs: logs::is_verbose(),
             repo: serde_json::Value::Null,
             connected: false,
             device_present: false,

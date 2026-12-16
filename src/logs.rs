@@ -5,12 +5,32 @@
 //! `penumbra-mtk`) is mirrored into `AppState.logs` while keeping stdout
 //! logging unchanged.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use qtbridge::{QmlMethodInvoker, invoke_method};
 
 const MAX_LOG_LINES: usize = 10_000;
+
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+
+fn level_for(verbose: bool) -> log::LevelFilter {
+    if verbose {
+        log::LevelFilter::Trace
+    } else {
+        log::LevelFilter::Info
+    }
+}
+
+pub fn is_verbose() -> bool {
+    VERBOSE.load(Ordering::Relaxed)
+}
+
+pub fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, Ordering::Relaxed);
+    log::set_max_level(level_for(verbose));
+}
 
 struct LogBridge {
     pending: Vec<String>,
@@ -32,18 +52,38 @@ struct AppLogger {
     inner: env_logger::Logger,
 }
 
+impl AppLogger {
+    fn new() -> Self {
+        // Build `env_logger` at Trace so verbose logging can be toggled at
+        // runtime without replacing the global logger; `AppLogger` and
+        // `log::set_max_level` enforce the active level (Info vs Trace).
+        let inner = env_logger::Builder::new()
+            .filter_level(log::LevelFilter::Trace)
+            .filter_module("nusb", log::LevelFilter::Off)
+            .target(env_logger::Target::Stdout)
+            .build();
+        Self { inner }
+    }
+
+    fn allows(&self, level: log::Level) -> bool {
+        level <= level_for(is_verbose())
+    }
+}
+
 impl log::Log for AppLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        self.inner.enabled(metadata)
+        self.allows(metadata.level()) && self.inner.enabled(metadata)
     }
 
     fn log(&self, record: &log::Record) {
+        if !self.allows(record.level()) || !self.inner.matches(record) {
+            return;
+        }
+
         self.inner.log(record);
 
-        if self.inner.matches(record) {
-            let line = format_crate_record(record);
-            forward_line(line);
-        }
+        let line = format_crate_record(record);
+        forward_line(line);
     }
 
     fn flush(&self) {
@@ -73,20 +113,8 @@ fn forward_line(line: String) {
 /// Initializes the global `log` logger, mirroring records that pass the
 /// configured filter into the QML log buffer.
 pub fn init(verbose: bool) {
-    let level = if verbose {
-        log::LevelFilter::Trace
-    } else {
-        log::LevelFilter::Info
-    };
-
-    let inner = env_logger::Builder::new()
-        .filter_level(level)
-        .filter_module("nusb", log::LevelFilter::Off)
-        .target(env_logger::Target::Stdout)
-        .build();
-
-    log::set_max_level(inner.filter());
-    let _ = log::set_boxed_logger(Box::new(AppLogger { inner }));
+    set_verbose(verbose);
+    let _ = log::set_boxed_logger(Box::new(AppLogger::new()));
 }
 
 /// Registers the `AppState` QML invoker so future `log` crate records are
@@ -141,7 +169,9 @@ pub fn record(logs: &mut Vec<String>, level: Level, message: &str) {
 
 #[allow(dead_code)]
 pub fn debug(logs: &mut Vec<String>, message: &str) {
-    record(logs, Level::Debug, message);
+    if is_verbose() {
+        record(logs, Level::Debug, message);
+    }
 }
 
 pub fn info(logs: &mut Vec<String>, message: &str) {
@@ -189,5 +219,47 @@ mod tests {
             logs.last().map(String::as_str),
             Some(format!("line {}", MAX_LOG_LINES + 4).as_str())
         );
+    }
+
+    #[test]
+    fn verbose_toggle_updates_filter_dynamically() {
+        use log::Log;
+
+        let logger = AppLogger::new();
+        let info_meta = log::Metadata::builder()
+            .level(log::Level::Info)
+            .target("penumbra_mtk")
+            .build();
+        let debug_meta = log::Metadata::builder()
+            .level(log::Level::Debug)
+            .target("penumbra_mtk")
+            .build();
+        let trace_meta = log::Metadata::builder()
+            .level(log::Level::Trace)
+            .target("penumbra_mtk")
+            .build();
+        let nusb_meta = log::Metadata::builder()
+            .level(log::Level::Error)
+            .target("nusb")
+            .build();
+
+        set_verbose(false);
+        assert!(!is_verbose());
+        assert_eq!(log::max_level(), log::LevelFilter::Info);
+        assert!(logger.enabled(&info_meta));
+        assert!(!logger.enabled(&debug_meta));
+        assert!(!logger.enabled(&trace_meta));
+        assert!(!logger.enabled(&nusb_meta));
+
+        set_verbose(true);
+        assert!(is_verbose());
+        assert_eq!(log::max_level(), log::LevelFilter::Trace);
+        assert!(logger.enabled(&info_meta));
+        assert!(logger.enabled(&debug_meta));
+        assert!(logger.enabled(&trace_meta));
+        assert!(!logger.enabled(&nusb_meta));
+
+        set_verbose(false);
+        assert!(!logger.enabled(&debug_meta));
     }
 }
