@@ -103,6 +103,16 @@ ApplicationWindow {
         }
     }
 
+    UText {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        visible: Boolean(AppState.page === root.pageSteps && stack.currentItem && stack.currentItem.currentItem && stack.currentItem.currentItem.step === 0)
+        level: "high"
+        font.weight: Font.Bold
+        color: Styles.surfaceAlt
+        text: "v" + AppState.app_version
+    }
+
     Component {
         id: stepsPageComponent
         StepsPage {
