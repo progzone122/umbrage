@@ -8,7 +8,6 @@ use penumbra_mtk::Storage;
 use penumbra_mtk::hacc::{BootPartition, IntoBytes, LockState, OFFSET_SLOT_SUFFIX};
 use penumbra_mtk::port::{MtkPort, PortBackend, PortType};
 
-use crate::logs;
 use crate::state::{AppState, Page};
 
 /// A command sent to the worker thread that owns the `Device`.
@@ -955,8 +954,7 @@ pub fn connection_finished(
         state.page = Page::Main as u8;
         state.page_changed();
     } else {
-        logs::error(&mut state.logs, &message);
-        state.logs_changed();
+        state.log_error(&message);
         state.connection_error = message;
         state.connection_error_changed();
     }
@@ -991,8 +989,7 @@ pub fn disconnect_device(state: &mut AppState) {
     state.active_slot.clear();
     state.active_slot_changed();
 
-    logs::info(&mut state.logs, "Device disconnected");
-    state.logs_changed();
+    state.log_info("Device disconnected");
 
     state.page = Page::Steps as u8;
     state.page_changed();
@@ -1023,13 +1020,11 @@ pub fn on_device_unplugged(state: &mut AppState) {
     state.active_slot.clear();
     state.active_slot_changed();
 
-    logs::info(&mut state.logs, "Device unplugged");
-    state.logs_changed();
+    state.log_info("Device unplugged");
 }
 
 pub fn append_log(state: &mut AppState, message: String) {
-    logs::info(&mut state.logs, &message);
-    state.logs_changed();
+    state.log_info(&message);
 }
 
 pub fn set_bootloader_lock(state: &mut AppState, unlock: bool) {

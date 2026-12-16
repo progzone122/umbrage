@@ -15,7 +15,30 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Retry apt-get update across fallback mirrors when Ubuntu's primary/security
+# mirrors are mid-sync and return mismatched package index sizes.
+RUN set -eu; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::No-Cache=true -o Acquire::http::Pipeline-Depth=0 -o Acquire::BrokenProxy=true"; \
+    cp /etc/apt/sources.list /tmp/sources.list.orig; \
+    updated=0; \
+    for mirror in "azure.archive.ubuntu.com" "" "mirrors.edge.kernel.org"; do \
+        cp /tmp/sources.list.orig /etc/apt/sources.list; \
+        if [ -n "$mirror" ]; then \
+            echo "Trying Ubuntu mirror: $mirror" >&2; \
+            sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu#http://${mirror}/ubuntu#g" /etc/apt/sources.list; \
+        else \
+            echo "Trying default Ubuntu mirrors" >&2; \
+        fi; \
+        rm -rf /var/lib/apt/lists/*; \
+        if apt-get $apt_opts update; then \
+            updated=1; \
+            break; \
+        fi; \
+        sleep 3; \
+    done; \
+    rm -f /tmp/sources.list.orig; \
+    [ "$updated" -eq 1 ]; \
+    apt-get $apt_opts install -y --no-install-recommends \
         ca-certificates \
         curl \
         wget \
@@ -53,8 +76,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcb-sync1 \
         libxcb-xfixes0 \
         libxcb-render0 \
-        libxkbcommon-x11-0 \
-    && rm -rf /var/lib/apt/lists/*
+        libxkbcommon-x11-0; \
+    rm -rf /var/lib/apt/lists/*
 
 # penumbra-mtk needs nightly Rust (acon uses const_trait_impl).
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \

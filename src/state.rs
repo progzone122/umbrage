@@ -3,10 +3,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use qtbridge::qobject;
+use qtbridge::{QmlObject, qobject};
 
 use crate::callbacks;
 use crate::callbacks::device::DeviceCommand;
+use crate::icon_bridge;
+use crate::logs;
 
 // Keep in sync with the page constants in Main.qml.
 #[repr(u8)]
@@ -26,6 +28,7 @@ pub struct AppState {
     pub(crate) auth_file: String,
     pub(crate) preloader_file: String,
     pub(crate) logs: Vec<String>,
+    pub(crate) verbose_logs: bool,
     pub(crate) repo: serde_json::Value,
     pub(crate) connected: bool,
     pub(crate) device_present: bool,
@@ -62,6 +65,11 @@ impl AppState {
         Notify = preloader_file_changed
     );
     qproperty!("logs", Member = logs, Notify = logs_changed);
+    qproperty!(
+        "verbose_logs",
+        Member = verbose_logs,
+        Notify = verbose_logs_changed
+    );
     qproperty!("repo", Member = repo, Notify = repo_changed);
     qproperty!("connected", Member = connected, Notify = connected_changed);
     qproperty!(
@@ -144,6 +152,15 @@ impl AppState {
 
     #[qsignal]
     pub(crate) fn logs_changed(&mut self);
+
+    #[qsignal]
+    pub(crate) fn logs_appended(&mut self, lines: Vec<String>);
+
+    #[qsignal]
+    pub(crate) fn logs_cleared(&mut self);
+
+    #[qsignal]
+    pub(crate) fn verbose_logs_changed(&mut self);
 
     #[qsignal]
     pub(crate) fn repo_changed(&mut self);
@@ -382,6 +399,43 @@ impl AppState {
     }
 
     #[qslot]
+    fn init_log_sink(&mut self) {
+        let pending = logs::attach_invoker(self.get_qml_method_invoker());
+        self.push_raw_logs(pending);
+    }
+
+    #[qslot]
+    fn append_raw_logs(&mut self, lines: Vec<String>) {
+        self.push_raw_logs(lines);
+        logs::mark_flush_complete();
+    }
+
+    #[qslot]
+    fn clear_logs(&mut self) {
+        if !self.logs.is_empty() {
+            self.logs.clear();
+            self.logs_cleared();
+            self.logs_changed();
+        }
+    }
+
+    #[qslot]
+    fn copy_logs(&mut self) {
+        let text = self.logs.join("\n");
+        icon_bridge::set_clipboard_text(&text);
+    }
+
+    #[qslot]
+    fn set_verbose_logs(&mut self, enabled: bool) {
+        if self.verbose_logs == enabled {
+            return;
+        }
+        self.verbose_logs = enabled;
+        logs::set_verbose(enabled);
+        self.verbose_logs_changed();
+    }
+
+    #[qslot]
     fn connection_finished(
         &mut self,
         success: bool,
@@ -489,6 +543,27 @@ impl AppState {
     }
 }
 
+impl AppState {
+    pub(crate) fn push_raw_logs(&mut self, lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
+        logs::push_lines(&mut self.logs, lines.clone());
+        self.logs_appended(lines);
+        self.logs_changed();
+    }
+
+    pub(crate) fn log_info(&mut self, message: &str) {
+        let line = logs::format_and_print(logs::Level::Info, message);
+        self.push_raw_logs(vec![line]);
+    }
+
+    pub(crate) fn log_error(&mut self, message: &str) {
+        let line = logs::format_and_print(logs::Level::Error, message);
+        self.push_raw_logs(vec![line]);
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self {
@@ -498,6 +573,7 @@ impl Default for AppState {
             page: Page::Steps as u8,
             skip_conn_page: env::args().any(|arg| arg == "--skip-conn"),
             logs: Vec::new(),
+            verbose_logs: logs::is_verbose(),
             repo: serde_json::Value::Null,
             connected: false,
             device_present: false,

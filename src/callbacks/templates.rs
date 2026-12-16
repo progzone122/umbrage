@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::callbacks::device::format_size;
-use crate::logs;
 use crate::state::AppState;
 
 use qtbridge::{QmlObject, invoke_method};
@@ -56,8 +55,7 @@ pub fn templates_ready(state: &mut AppState, repo: serde_json::Value) {
 
 /// Called on the UI thread when fetching or parsing meta.json failed.
 pub fn templates_fetch_failed(state: &mut AppState, message: String) {
-    logs::error(&mut state.logs, &message);
-    state.logs_changed();
+    state.log_error(&message);
     state.templates_failed(message);
 }
 

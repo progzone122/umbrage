@@ -35,8 +35,21 @@ ApplicationWindow {
     readonly property int pageSetup: 4
 
     Component.onCompleted: {
+        AppState.initLogSink();
         AppState.startDeviceWatch();
         AppState.refreshSetup();
+    }
+
+    onClosing: logsWindow.close()
+
+    LogsWindow {
+        id: logsWindow
+    }
+
+    Shortcut {
+        sequences: Qt.platform.os === "osx" ? ["Ctrl+L", "Meta+L"] : ["Ctrl+L"]
+        context: Qt.ApplicationShortcut
+        onActivated: logsWindow.openWindow()
     }
 
     ColumnLayout {

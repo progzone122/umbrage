@@ -26,6 +26,7 @@
         <file alias="trash-icon.svg">Assets/trash-icon.svg</file>
         <file alias="slot-a-icon.svg">Assets/slot-a-icon.svg</file>
         <file alias="slot-b-icon.svg">Assets/slot-b-icon.svg</file>
+        <file alias="content-copy-icon.svg">Assets/content-copy-icon.svg</file>
     </qresource>
 
     <qresource prefix="/qml">

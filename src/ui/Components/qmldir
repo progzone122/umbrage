@@ -15,3 +15,4 @@ ExportTemplateVersionPanel 1.0 ExportTemplateVersionPanel.qml
 ReadWriteOperationsPanel 1.0 ReadWriteOperationsPanel.qml
 AddReadWriteOperationPanel 1.0 AddReadWriteOperationPanel.qml
 StepComponent 1.0 StepComponent.qml
+LogsWindow 1.0 LogsWindow.qml
