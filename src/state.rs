@@ -22,6 +22,7 @@ pub enum Page {
 }
 
 pub struct AppState {
+    pub(crate) app_version: String,
     pub(crate) page: u8,
     pub(crate) skip_conn_page: bool,
     pub(crate) da_file: String,
@@ -51,6 +52,7 @@ pub struct AppState {
 
 #[qobject(Singleton, ConvertToCamelCase)]
 impl AppState {
+    qproperty!("app_version", Member = app_version, Constant);
     qproperty!("page", Member = page, Notify = page_changed);
     qproperty!(
         "skip_conn_page",
@@ -567,6 +569,7 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             da_file: String::new(),
             auth_file: String::new(),
             preloader_file: String::new(),
