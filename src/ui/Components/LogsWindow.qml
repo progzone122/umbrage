@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -27,7 +29,19 @@ ApplicationWindow {
 
     property int logCount: 0
     property bool copied: false
+    property bool needsFullSync: true
+    property bool scrollPending: false
+    readonly property int maxLogLines: 10000
     readonly property bool hasLogs: root.logCount > 0
+    readonly property string monoFont: Qt.platform.os === "osx"
+        ? "Menlo"
+        : Qt.platform.os === "windows"
+            ? "Consolas"
+            : "monospace"
+
+    ListModel {
+        id: logModel
+    }
 
     function openWindow() {
         if (root.visibility === Window.Minimized) {
@@ -40,47 +54,100 @@ ApplicationWindow {
     }
 
     function scrollToBottom() {
-        var flick = logScroll.contentItem;
-        if (flick && flick.contentHeight > flick.height) {
-            flick.contentY = flick.contentHeight - flick.height;
+        root.scrollPending = false;
+        if (logModel.count > 0) {
+            logList.positionViewAtEnd();
         }
     }
 
-    function syncLogs(forceScrollToBottom) {
-        var flick = logScroll.contentItem;
-        var prevY = flick ? flick.contentY : 0;
-        var atBottom = forceScrollToBottom
-            || !flick
-            || flick.contentHeight <= flick.height
-            || (flick.contentY + flick.height >= flick.contentHeight - 24);
-
+    function fullSync(forceScrollToBottom) {
         var list = AppState.logs || [];
-        root.logCount = list.length;
-        logArea.text = list.join("\n");
+        logModel.clear();
+        if (list.length > 0) {
+            var items = [];
+            for (var i = 0; i < list.length; ++i) {
+                items.push({ line: list[i] });
+            }
+            logModel.append(items);
+        }
+        root.logCount = logModel.count;
+        root.needsFullSync = false;
+
+        if (forceScrollToBottom) {
+            root.scrollPending = true;
+            Qt.callLater(root.scrollToBottom);
+        }
+    }
+
+    function appendLines(lines) {
+        if (!lines || lines.length === 0) {
+            return;
+        }
+        if (!root.visible) {
+            root.needsFullSync = true;
+            return;
+        }
+        if (root.needsFullSync) {
+            root.fullSync(true);
+            return;
+        }
+
+        var atBottom = root.scrollPending
+            || logList.atYEnd
+            || logList.contentHeight <= logList.height
+            || (logList.contentY + logList.height >= logList.originY + logList.contentHeight - 24);
+
+        if (lines.length >= root.maxLogLines) {
+            logModel.clear();
+            var start = lines.length - root.maxLogLines;
+            var replacement = [];
+            for (var i = start; i < lines.length; ++i) {
+                replacement.push({ line: lines[i] });
+            }
+            logModel.append(replacement);
+        } else {
+            var items = [];
+            for (var j = 0; j < lines.length; ++j) {
+                items.push({ line: lines[j] });
+            }
+            logModel.append(items);
+
+            var excess = logModel.count - root.maxLogLines;
+            if (excess > 0) {
+                logModel.remove(0, excess);
+            }
+        }
+
+        root.logCount = logModel.count;
 
         if (atBottom) {
+            root.scrollPending = true;
             Qt.callLater(root.scrollToBottom);
-        } else if (flick) {
-            Qt.callLater(function() {
-                var maxY = Math.max(0, flick.contentHeight - flick.height);
-                flick.contentY = Math.min(prevY, maxY);
-            });
         }
     }
 
     onVisibleChanged: {
         if (root.visible) {
             root.copied = false;
-            root.syncLogs(true);
+            if (root.needsFullSync) {
+                root.fullSync(true);
+            } else {
+                root.scrollPending = true;
+                Qt.callLater(root.scrollToBottom);
+            }
         }
     }
 
     Connections {
         target: AppState
-        function onLogsChanged() {
-            if (root.visible) {
-                root.syncLogs(false);
-            }
+        function onLogsAppended(lines) {
+            root.appendLines(lines);
+        }
+        function onLogsCleared() {
+            logModel.clear();
+            root.logCount = 0;
+            root.needsFullSync = false;
+            root.scrollPending = false;
         }
     }
 
@@ -182,30 +249,34 @@ ApplicationWindow {
                 text: qsTr("No logs yet.")
             }
 
-            ScrollView {
-                id: logScroll
+            ListView {
+                id: logList
                 anchors.fill: parent
                 anchors.margins: Styles.spacing
                 clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: logModel
+                spacing: 2
 
-                ScrollBar.vertical.policy: ScrollBar.AsNeeded
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical: ScrollBar {
+                    id: logScrollBar
+                    policy: ScrollBar.AsNeeded
+                }
 
-                TextArea {
-                    id: logArea
+                delegate: TextEdit {
+                    required property string line
 
+                    width: Math.max(0, logList.width - (logScrollBar.visible ? logScrollBar.width + 4 : 0))
                     readOnly: true
                     selectByMouse: true
+                    text: line
+                    textFormat: TextEdit.PlainText
                     color: Styles.textPrimary
-                    wrapMode: TextArea.Wrap
-                    background: null
-                    padding: 0
+                    selectionColor: Styles.badgeRead
+                    selectedTextColor: Styles.textPrimary
+                    wrapMode: TextEdit.Wrap
                     font.pixelSize: 12
-                    font.family: Qt.platform.os === "osx"
-                        ? "Menlo"
-                        : Qt.platform.os === "windows"
-                            ? "Consolas"
-                            : "monospace"
+                    font.family: root.monoFont
                 }
             }
         }

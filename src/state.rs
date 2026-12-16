@@ -154,6 +154,12 @@ impl AppState {
     pub(crate) fn logs_changed(&mut self);
 
     #[qsignal]
+    pub(crate) fn logs_appended(&mut self, lines: Vec<String>);
+
+    #[qsignal]
+    pub(crate) fn logs_cleared(&mut self);
+
+    #[qsignal]
     pub(crate) fn verbose_logs_changed(&mut self);
 
     #[qsignal]
@@ -395,24 +401,20 @@ impl AppState {
     #[qslot]
     fn init_log_sink(&mut self) {
         let pending = logs::attach_invoker(self.get_qml_method_invoker());
-        if !pending.is_empty() {
-            for line in pending {
-                logs::push_line(&mut self.logs, line);
-            }
-            self.logs_changed();
-        }
+        self.push_raw_logs(pending);
     }
 
     #[qslot]
-    fn append_raw_log(&mut self, line: String) {
-        logs::push_line(&mut self.logs, line);
-        self.logs_changed();
+    fn append_raw_logs(&mut self, lines: Vec<String>) {
+        self.push_raw_logs(lines);
+        logs::mark_flush_complete();
     }
 
     #[qslot]
     fn clear_logs(&mut self) {
         if !self.logs.is_empty() {
             self.logs.clear();
+            self.logs_cleared();
             self.logs_changed();
         }
     }
@@ -538,6 +540,27 @@ impl AppState {
     pub(crate) fn active_slot_loaded(&mut self, slot: String) {
         self.active_slot = slot;
         self.active_slot_changed();
+    }
+}
+
+impl AppState {
+    pub(crate) fn push_raw_logs(&mut self, lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
+        logs::push_lines(&mut self.logs, lines.clone());
+        self.logs_appended(lines);
+        self.logs_changed();
+    }
+
+    pub(crate) fn log_info(&mut self, message: &str) {
+        let line = logs::format_and_print(logs::Level::Info, message);
+        self.push_raw_logs(vec![line]);
+    }
+
+    pub(crate) fn log_error(&mut self, message: &str) {
+        let line = logs::format_and_print(logs::Level::Error, message);
+        self.push_raw_logs(vec![line]);
     }
 }
 
