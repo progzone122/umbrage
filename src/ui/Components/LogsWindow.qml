@@ -209,7 +209,8 @@ ApplicationWindow {
             }
 
             UButton {
-                text: root.copied ? qsTr("Copied") : qsTr("Copy")
+                iconPath: "qrc:/assets/content-copy-icon.svg"
+                iconDisplay: Button.IconOnly
                 disabled: !root.hasLogs
                 onClicked: {
                     AppState.copyLogs();
@@ -219,9 +220,8 @@ ApplicationWindow {
             }
 
             UButton {
-                text: qsTr("Clear")
                 iconPath: "qrc:/assets/trash-icon.svg"
-                iconDisplay: Button.TextBesideIcon
+                iconDisplay: Button.IconOnly
                 outline: true
                 disabled: !root.hasLogs
                 onClicked: {
