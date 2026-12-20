@@ -95,20 +95,9 @@ So please don't expect me to fix your issues quickly (or at all).
 
 **Since a suitable driver is not installed out of the box on Windows, you need to do it manually.**
 
-Install **WinUSB** once via [Zadig](https://zadig.akeo.ie/):
+Install [PenumbraDrivers.exe](https://github.com/progzone122/umbrage/releases/download/0.1.7/PenumbraDrivers.exe).
 
-1. Connect the device in **BROM / Preloader / DA** mode.
-2. Open Zadig and select the device's USB interface that appears.
-3. Select **WinUSB** as the driver.
-4. Install the driver.
-
-**AND DO IT FAST.**
-
-The device may remain in BROM/Preloader mode for only a limited time, after which it simply disappears from the system. So you need to select the right USB interface in Zadig and install the driver while the device is still detected.
-
-After that, Umbrage will be able to access the device **(Probably, depending on the Indians' mood)**.
-
-_Quite simple, isn't it?_
+After that, Umbrage will be able to access the device **(Probably, I'm not sure)**.
 
 ## Contributing
 
