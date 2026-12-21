@@ -61,7 +61,7 @@ ApplicationWindow {
                 if (AppState.page === root.pageSteps) {
                     stack.clear();
                     stack.push(stepsPageComponent);
-                } else if (AppState.page === root.pageWaitConn && AppState.skip_conn_page) {
+                } else if (AppState.page === root.pageWaitConn && AppState.skip_conn_page && !AppState.connection_requires_reboot) {
                     root.setPage(root.pageMain);
                 }
             }

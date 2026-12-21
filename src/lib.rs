@@ -1,3 +1,4 @@
+pub mod connection;
 pub mod templates;
 use url::Url;
 

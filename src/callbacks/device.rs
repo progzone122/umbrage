@@ -274,6 +274,33 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
     }
 }
 
+fn notify_connection_error(invoker: &QmlMethodInvoker, stage: &str, err: &penumbra_mtk::Error) {
+    let info = umbrage::connection::classify_connection_error(stage, err);
+    invoke_method!(
+        invoker,
+        "connectionFinished",
+        false,
+        info.raw_message,
+        info.user_hint.unwrap_or_default().to_string(),
+        info.requires_hard_reboot,
+        String::new(),
+        String::new()
+    );
+}
+
+fn notify_connection_success(invoker: &QmlMethodInvoker, chip_name: String, chip_platform: String) {
+    invoke_method!(
+        invoker,
+        "connectionFinished",
+        true,
+        String::new(),
+        String::new(),
+        false,
+        chip_name,
+        chip_platform
+    );
+}
+
 /// Waits for an MTK device, connects, handshakes and enters DA mode.
 fn connect_on_worker(
     device: &mut Option<penumbra_mtk::Device<'static, PortType>>,
@@ -314,28 +341,14 @@ fn connect_on_worker(
             d
         }
         Err(e) => {
-            invoke_method!(
-                invoker,
-                "connectionFinished",
-                false,
-                format!("Build failed: {e}"),
-                "".to_string(),
-                "".to_string()
-            );
+            notify_connection_error(invoker, "Build failed", &e);
             return;
         }
     };
 
     log("Initializing device (handshake)...".to_string());
     if let Err(e) = dev.init() {
-        invoke_method!(
-            invoker,
-            "connectionFinished",
-            false,
-            format!("Init failed: {e}"),
-            "".to_string(),
-            "".to_string()
-        );
+        notify_connection_error(invoker, "Init failed", &e);
         return;
     }
     log("Handshake complete".to_string());
@@ -353,14 +366,7 @@ fn connect_on_worker(
 
     log("Entering DA mode...".to_string());
     if let Err(e) = dev.enter_da_mode() {
-        invoke_method!(
-            invoker,
-            "connectionFinished",
-            false,
-            format!("DA mode failed: {e}"),
-            "".to_string(),
-            "".to_string()
-        );
+        notify_connection_error(invoker, "DA mode failed", &e);
         return;
     }
     log("DA mode OK".to_string());
@@ -374,14 +380,7 @@ fn connect_on_worker(
     *device = Some(dev);
     log("Device stored in App state".to_string());
 
-    invoke_method!(
-        invoker,
-        "connectionFinished",
-        true,
-        "".to_string(),
-        chip_name,
-        chip_platform
-    );
+    notify_connection_success(invoker, chip_name, chip_platform);
 }
 
 fn set_bootloader_lock_on_worker(
@@ -864,6 +863,24 @@ pub(crate) fn format_size(bytes: u64) -> String {
 // worker; actual device I/O happens there.
 // ---------------------------------------------------------------------------
 
+fn set_connection_error(
+    state: &mut AppState,
+    message: String,
+    hint: String,
+    requires_reboot: bool,
+) {
+    state.connection_error = message;
+    state.connection_error_changed();
+    state.connection_error_hint = hint;
+    state.connection_error_hint_changed();
+    state.connection_requires_reboot = requires_reboot;
+    state.connection_requires_reboot_changed();
+}
+
+fn clear_connection_error(state: &mut AppState) {
+    set_connection_error(state, String::new(), String::new(), false);
+}
+
 pub fn connect_device(state: &mut AppState) {
     if state.connecting || state.connected {
         return;
@@ -871,8 +888,7 @@ pub fn connect_device(state: &mut AppState) {
 
     state.connecting = true;
     state.connecting_changed();
-    state.connection_error.clear();
-    state.connection_error_changed();
+    clear_connection_error(state);
 
     let da_path = umbrage::file_uri_to_path(&state.da_file);
     let auth_path = umbrage::file_uri_to_path(&state.auth_file);
@@ -939,6 +955,8 @@ pub fn connection_finished(
     state: &mut AppState,
     success: bool,
     message: String,
+    hint: String,
+    requires_reboot: bool,
     chip_name: String,
     chip_platform: String,
 ) {
@@ -953,10 +971,21 @@ pub fn connection_finished(
         state.chip_platform = chip_platform;
         state.page = Page::Main as u8;
         state.page_changed();
-    } else {
-        state.log_error(&message);
-        state.connection_error = message;
-        state.connection_error_changed();
+        return;
+    }
+
+    state.log_error(&message);
+    if requires_reboot {
+        state.log_info(
+            "Automatic reconnection skipped: hard reboot required before retrying (0x1D0C)",
+        );
+    }
+
+    set_connection_error(state, message, hint, requires_reboot);
+
+    if requires_reboot && state.page != Page::WaitConnection as u8 {
+        state.page = Page::WaitConnection as u8;
+        state.page_changed();
     }
 }
 
@@ -983,8 +1012,7 @@ pub fn disconnect_device(state: &mut AppState) {
     state.preloader_file.clear();
     state.preloader_file_changed();
 
-    state.connection_error.clear();
-    state.connection_error_changed();
+    clear_connection_error(state);
 
     state.active_slot.clear();
     state.active_slot_changed();
@@ -1014,8 +1042,7 @@ pub fn on_device_unplugged(state: &mut AppState) {
     state.device_name.clear();
     state.device_name_changed();
 
-    state.connection_error.clear();
-    state.connection_error_changed();
+    clear_connection_error(state);
 
     state.active_slot.clear();
     state.active_slot_changed();

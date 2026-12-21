@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use qtbridge::{QmlObject, qobject};
+use umbrage::connection::{AutoReconnectAction, ReconnectContext};
 
 use crate::callbacks;
 use crate::callbacks::device::DeviceCommand;
@@ -39,6 +40,8 @@ pub struct AppState {
     pub(crate) device_name: String,
     pub(crate) selected_codename: String,
     pub(crate) connection_error: String,
+    pub(crate) connection_error_hint: String,
+    pub(crate) connection_requires_reboot: bool,
     pub(crate) device_tx: Arc<Mutex<Option<Sender<DeviceCommand>>>>,
     pub(crate) need_setup: bool,
     pub(crate) missing_setup: String,
@@ -99,6 +102,16 @@ impl AppState {
         "connection_error",
         Member = connection_error,
         Notify = connection_error_changed
+    );
+    qproperty!(
+        "connection_error_hint",
+        Member = connection_error_hint,
+        Notify = connection_error_hint_changed
+    );
+    qproperty!(
+        "connection_requires_reboot",
+        Member = connection_requires_reboot,
+        Notify = connection_requires_reboot_changed
     );
     qproperty!(
         "need_setup",
@@ -187,6 +200,12 @@ impl AppState {
 
     #[qsignal]
     pub(crate) fn connection_error_changed(&mut self);
+
+    #[qsignal]
+    pub(crate) fn connection_error_hint_changed(&mut self);
+
+    #[qsignal]
+    pub(crate) fn connection_requires_reboot_changed(&mut self);
 
     #[qsignal]
     pub(crate) fn need_setup_changed(&mut self);
@@ -388,10 +407,26 @@ impl AppState {
             return;
         }
 
-        // Re-plugged on the main page with no live session. Reconnect.
-        if present && !self.connected && self.page == Page::Main as u8 {
-            self.append_log("Device re-detected, reconnecting".to_string());
-            callbacks::device::connect_device(self);
+        let action = umbrage::connection::decide_auto_reconnect(ReconnectContext {
+            device_present: present,
+            connected: self.connected,
+            connecting: self.connecting,
+            on_main_page: self.page == Page::Main as u8,
+            requires_hard_reboot: self.connection_requires_reboot,
+        });
+
+        match action {
+            AutoReconnectAction::Reconnect => {
+                self.append_log("Device re-detected, reconnecting".to_string());
+                callbacks::device::connect_device(self);
+            }
+            AutoReconnectAction::SkipHardRebootRequired => {
+                self.append_log(
+                    "Device detected, skipping automatic reconnection (hard reboot required)"
+                        .to_string(),
+                );
+            }
+            AutoReconnectAction::Ignore => {}
         }
     }
 
@@ -442,10 +477,20 @@ impl AppState {
         &mut self,
         success: bool,
         message: String,
+        hint: String,
+        requires_reboot: bool,
         chip_name: String,
         chip_platform: String,
     ) {
-        callbacks::device::connection_finished(self, success, message, chip_name, chip_platform);
+        callbacks::device::connection_finished(
+            self,
+            success,
+            message,
+            hint,
+            requires_reboot,
+            chip_name,
+            chip_platform,
+        );
     }
 
     #[qslot]
@@ -586,6 +631,8 @@ impl Default for AppState {
             device_name: String::new(),
             selected_codename: String::new(),
             connection_error: String::new(),
+            connection_error_hint: String::new(),
+            connection_requires_reboot: false,
             device_tx: Arc::new(Mutex::new(None)),
             need_setup: false,
             missing_setup: String::new(),
