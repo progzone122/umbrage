@@ -14,10 +14,14 @@ Page {
 
     background: null
 
-    // Start device discovery when this page becomes visible, if not already
-    // connecting or connected.
+    readonly property bool hasConnectionError: AppState.connection_error !== ""
+    readonly property bool canAutoConnect: !AppState.connecting
+        && !AppState.connected
+        && !AppState.connection_requires_reboot
+        && !page.hasConnectionError
+
     onVisibleChanged: {
-        if (page.visible && !AppState.connecting && !AppState.connected) {
+        if (page.visible && page.canAutoConnect) {
             AppState.connectDevice();
         }
     }
@@ -43,14 +47,14 @@ Page {
             Layout.alignment: Qt.AlignHCenter
             level: "title"
             centered: true
-            text: AppState.connected ? qsTr("Device connected!") : (AppState.connection_error !== "" ? qsTr("Connection failed") : qsTr("Waiting for the device..."))
+            text: page.statusTitle()
         }
 
         UText {
             Layout.alignment: Qt.AlignHCenter
             level: "body"
             centered: true
-            visible: AppState.connection_error === ""
+            visible: !page.hasConnectionError
             text: qsTr("Please, connect the device to your PC in Preloader or BROM mode.")
         }
 
@@ -59,7 +63,7 @@ Page {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: 120
-            visible: AppState.connection_error !== ""
+            visible: page.hasConnectionError
             color: "black"
             radius: Styles.radiusMedium
             border.width: 2
@@ -88,8 +92,8 @@ Page {
             Layout.alignment: Qt.AlignHCenter
             level: "small"
             centered: true
-            visible: AppState.connection_error !== ""
-            text: page.errorHint() !== "" ? page.errorHint() : qsTr("Please check the connection and try again.")
+            visible: page.hasConnectionError
+            text: page.resolvedErrorHint()
         }
 
         RowLayout {
@@ -97,7 +101,7 @@ Page {
             Layout.alignment: Qt.AlignHCenter
 
             UButton {
-                visible: AppState.connection_error !== ""
+                visible: page.hasConnectionError
                 text: qsTr("Retry")
                 onClicked: {
                     AppState.connectDevice();
@@ -110,6 +114,25 @@ Page {
                 onClicked: AppState.disconnectDevice()
             }
         }
+    }
+
+    function statusTitle() {
+        if (AppState.connected)
+            return qsTr("Device connected!");
+        if (AppState.connection_requires_reboot)
+            return qsTr("Hard reboot required");
+        if (page.hasConnectionError)
+            return qsTr("Connection failed");
+        return qsTr("Waiting for the device...");
+    }
+
+    function resolvedErrorHint() {
+        if (AppState.connection_error_hint !== "")
+            return AppState.connection_error_hint;
+        var hint = page.errorHint();
+        if (hint !== "")
+            return hint;
+        return qsTr("Please check the connection and try again.");
     }
 
     // Short, actionable hint for common connection errors; empty when no
