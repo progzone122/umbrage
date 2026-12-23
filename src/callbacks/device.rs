@@ -1,26 +1,35 @@
 use std::io::{BufReader, BufWriter, Write};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 
-use qtbridge::{QmlMethodInvoker, QmlObject, invoke_method};
+use qtbridge::{invoke_method, QmlMethodInvoker, QmlObject};
 
-use penumbra_mtk::Storage;
 use penumbra_mtk::hacc::{BootPartition, IntoBytes, LockState, OFFSET_SLOT_SUFFIX};
 use penumbra_mtk::port::{MtkPort, PortBackend, PortType};
+use penumbra_mtk::Storage;
+use umbrage::connection::{
+    should_retry_after_reenumeration, wait_for_reenumeration, PortIdentity, ReenumerationOutcome,
+    ReenumerationTimeouts, INITIAL_PORT_POLL_INTERVAL, MAX_REENUMERATION_RETRIES,
+};
 
 use crate::state::{AppState, Page};
+
+pub(crate) struct ConnectTask {
+    pub generation: i32,
+    pub connect_generation: Arc<AtomicI32>,
+    pub da: &'static [u8],
+    pub auth: Option<&'static [u8]>,
+    pub preloader: Option<&'static [u8]>,
+    pub invoker: QmlMethodInvoker,
+}
 
 /// A command sent to the worker thread that owns the `Device`.
 ///
 /// `Device` isn't `Send`, so it stays on the thread that created it and every
 /// operation is routed there over an mpsc channel.
 pub(crate) enum DeviceCommand {
-    Connect {
-        da: &'static [u8],
-        auth: Option<&'static [u8]>,
-        preloader: Option<&'static [u8]>,
-        invoker: QmlMethodInvoker,
-    },
+    Connect(ConnectTask),
     Disconnect,
     SetBootloaderLock {
         unlock: bool,
@@ -133,16 +142,13 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            DeviceCommand::Connect {
-                da,
-                auth,
-                preloader,
-                invoker,
-            } => {
-                connect_on_worker(&mut device, da, auth, preloader, &invoker);
+            DeviceCommand::Connect(task) => {
+                connect_on_worker(&mut device, task);
             }
             DeviceCommand::Disconnect => {
-                device = None;
+                if let Some(dev) = device.take() {
+                    close_device(dev);
+                }
             }
             DeviceCommand::SetBootloaderLock { unlock, invoker } => {
                 if let Some(dev) = device.as_mut() {
@@ -274,11 +280,25 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
     }
 }
 
-fn notify_connection_error(invoker: &QmlMethodInvoker, stage: &str, err: &penumbra_mtk::Error) {
+fn bump_connect_generation(counter: &AtomicI32) -> i32 {
+    counter.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+}
+
+fn close_device(mut dev: penumbra_mtk::Device<'static, PortType>) {
+    let _ = dev.port_mut().close();
+}
+
+fn notify_connection_error(
+    invoker: &QmlMethodInvoker,
+    generation: i32,
+    stage: &str,
+    err: &penumbra_mtk::Error,
+) {
     let info = umbrage::connection::classify_connection_error(stage, err);
     invoke_method!(
         invoker,
         "connectionFinished",
+        generation,
         false,
         info.raw_message,
         info.user_hint.unwrap_or_default().to_string(),
@@ -288,10 +308,16 @@ fn notify_connection_error(invoker: &QmlMethodInvoker, stage: &str, err: &penumb
     );
 }
 
-fn notify_connection_success(invoker: &QmlMethodInvoker, chip_name: String, chip_platform: String) {
+fn notify_connection_success(
+    invoker: &QmlMethodInvoker,
+    generation: i32,
+    chip_name: String,
+    chip_platform: String,
+) {
     invoke_method!(
         invoker,
         "connectionFinished",
+        generation,
         true,
         String::new(),
         String::new(),
@@ -302,19 +328,31 @@ fn notify_connection_success(invoker: &QmlMethodInvoker, chip_name: String, chip
 }
 
 /// Waits for an MTK device, connects, handshakes and enters DA mode.
+/// On `0x2001` or unknown BrPl/XFlash protocol errors, discards the handle,
+/// waits for USB re-enumeration, and retries on a fresh `Device`.
 fn connect_on_worker(
     device: &mut Option<penumbra_mtk::Device<'static, PortType>>,
-    da: &'static [u8],
-    auth: Option<&'static [u8]>,
-    preloader: Option<&'static [u8]>,
-    invoker: &QmlMethodInvoker,
+    task: ConnectTask,
 ) {
+    if let Some(prev_dev) = device.take() {
+        close_device(prev_dev);
+    }
+
+    let is_cancelled = || task.connect_generation.load(Ordering::SeqCst) != task.generation;
+    if is_cancelled() {
+        return;
+    }
+
+    let invoker = &task.invoker;
     let log = |msg: String| {
         invoke_method!(invoker, "appendLog", msg);
     };
 
     log("Waiting for MTK USB device...".to_string());
-    let port = loop {
+    let mut port = loop {
+        if is_cancelled() {
+            return;
+        }
         match PortType::find_and_open(None, None, PortBackend::Auto) {
             Ok(Some(p)) => {
                 log(format!("Port found: {}", p.get_port_name()));
@@ -323,64 +361,141 @@ fn connect_on_worker(
             Ok(None) => {}
             Err(e) => log(format!("Port scan error: {e}")),
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(INITIAL_PORT_POLL_INTERVAL);
     };
 
-    let mut builder = penumbra_mtk::DeviceBuilder::new(port).with_da_data(da);
-    if let Some(auth) = auth {
-        builder = builder.with_auth(auth);
-    }
-    if let Some(preloader) = preloader {
-        builder = builder.with_preloader(preloader);
-    }
-
-    log("Building Device...".to_string());
-    let mut dev = match builder.build() {
-        Ok(d) => {
-            log("Device built successfully".to_string());
-            d
-        }
-        Err(e) => {
-            notify_connection_error(invoker, "Build failed", &e);
+    for attempt in 0..=MAX_REENUMERATION_RETRIES {
+        if is_cancelled() {
+            let _ = port.close();
             return;
         }
-    };
 
-    log("Initializing device (handshake)...".to_string());
-    if let Err(e) = dev.init() {
-        notify_connection_error(invoker, "Init failed", &e);
-        return;
+        let mut builder = penumbra_mtk::DeviceBuilder::new(port).with_da_data(task.da);
+        if let Some(auth) = task.auth {
+            builder = builder.with_auth(auth);
+        }
+        if let Some(preloader) = task.preloader {
+            builder = builder.with_preloader(preloader);
+        }
+
+        log("Building Device...".to_string());
+        let mut dev = match builder.build() {
+            Ok(d) => {
+                log("Device built successfully".to_string());
+                d
+            }
+            Err(e) => {
+                if !is_cancelled() {
+                    notify_connection_error(invoker, task.generation, "Build failed", &e);
+                }
+                return;
+            }
+        };
+
+        if is_cancelled() {
+            close_device(dev);
+            return;
+        }
+
+        log("Initializing device (handshake)...".to_string());
+        let failure = if let Err(e) = dev.init() {
+            Some(("Init failed", e))
+        } else if is_cancelled() {
+            close_device(dev);
+            return;
+        } else {
+            log("Handshake complete".to_string());
+            let chip_label = dev
+                .devinfo()
+                .chip()
+                .map(|c| c.to_string())
+                .unwrap_or_default();
+            log(format!(
+                "Device info: HW=0x{:04X}, Chip={}, Mode={:?}",
+                dev.devinfo().hw_code(),
+                chip_label,
+                dev.get_connection_type(),
+            ));
+
+            log("Entering DA mode...".to_string());
+            if let Err(e) = dev.enter_da_mode() {
+                Some(("DA mode failed", e))
+            } else {
+                None
+            }
+        };
+
+        let Some((stage, err)) = failure else {
+            if is_cancelled() {
+                close_device(dev);
+                return;
+            }
+            log("DA mode OK".to_string());
+
+            let chip = dev.devinfo().chip();
+            // Clean platform identifier (like "MT6768") used to match the scatter
+            // file's `platform` field. `Debug` on SoC prints the variant name.
+            let chip_platform = chip.map(|c| format!("{c:?}")).unwrap_or_default();
+            let chip_name = chip.map(|c| c.to_string()).unwrap_or_default();
+
+            *device = Some(dev);
+            log("Device stored in App state".to_string());
+
+            notify_connection_success(invoker, task.generation, chip_name, chip_platform);
+            return;
+        };
+
+        if is_cancelled() {
+            close_device(dev);
+            return;
+        }
+
+        if attempt >= MAX_REENUMERATION_RETRIES || !should_retry_after_reenumeration(&err) {
+            close_device(dev);
+            notify_connection_error(invoker, task.generation, stage, &err);
+            return;
+        }
+
+        let prev_identity = PortIdentity::from_port(dev.port());
+        close_device(dev);
+        log(format!(
+            "{stage} ({err}); discarding device handle and waiting for USB re-enumeration..."
+        ));
+
+        match wait_for_reenumeration(
+            &prev_identity,
+            ReenumerationTimeouts::default(),
+            is_cancelled,
+            log,
+        ) {
+            ReenumerationOutcome::Reconnected(new_port) => {
+                log(format!(
+                    "Re-enumerated port ready: {} (retrying attempt {}/{})",
+                    new_port.get_port_name(),
+                    attempt + 2,
+                    MAX_REENUMERATION_RETRIES + 1
+                ));
+                port = new_port;
+            }
+            ReenumerationOutcome::Cancelled => return,
+            ReenumerationOutcome::DisconnectTimeout => {
+                log(
+                    "Device did not disconnect after unknown error; reporting original error"
+                        .to_string(),
+                );
+                notify_connection_error(invoker, task.generation, stage, &err);
+                return;
+            }
+            ReenumerationOutcome::AppearTimeout => {
+                log(
+                    "Timed out waiting for USB device to reappear; reporting original error"
+                        .to_string(),
+                );
+                notify_connection_error(invoker, task.generation, stage, &err);
+                return;
+            }
+        }
     }
-    log("Handshake complete".to_string());
-    let chip_label = dev
-        .devinfo()
-        .chip()
-        .map(|c| c.to_string())
-        .unwrap_or_default();
-    log(format!(
-        "Device info: HW=0x{:04X}, Chip={}, Mode={:?}",
-        dev.devinfo().hw_code(),
-        chip_label,
-        dev.get_connection_type(),
-    ));
-
-    log("Entering DA mode...".to_string());
-    if let Err(e) = dev.enter_da_mode() {
-        notify_connection_error(invoker, "DA mode failed", &e);
-        return;
-    }
-    log("DA mode OK".to_string());
-
-    let chip = dev.devinfo().chip();
-    // Clean platform identifier (like "MT6768") used to match the scatter
-    // file's `platform` field. `Debug` on SoC prints the variant name.
-    let chip_platform = chip.map(|c| format!("{c:?}")).unwrap_or_default();
-    let chip_name = chip.map(|c| c.to_string()).unwrap_or_default();
-
-    *device = Some(dev);
-    log("Device stored in App state".to_string());
-
-    notify_connection_success(invoker, chip_name, chip_platform);
 }
 
 fn set_bootloader_lock_on_worker(
@@ -943,16 +1058,23 @@ pub fn connect_device(state: &mut AppState) {
     let auth: Option<&'static [u8]> = auth.map(|s| &*s);
     let preloader: Option<&'static [u8]> = preloader.map(|s| &*s);
 
-    let _ = tx.send(DeviceCommand::Connect {
+    let generation = bump_connect_generation(&state.connect_generation);
+    let connect_generation = Arc::clone(&state.connect_generation);
+
+    let _ = tx.send(DeviceCommand::Connect(ConnectTask {
+        generation,
+        connect_generation,
         da,
         auth,
         preloader,
         invoker,
-    });
+    }));
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn connection_finished(
     state: &mut AppState,
+    generation: i32,
     success: bool,
     message: String,
     hint: String,
@@ -960,6 +1082,10 @@ pub fn connection_finished(
     chip_name: String,
     chip_platform: String,
 ) {
+    if state.connect_generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
+
     state.connecting = false;
     state.connecting_changed();
 
@@ -990,6 +1116,8 @@ pub fn connection_finished(
 }
 
 pub fn disconnect_device(state: &mut AppState) {
+    bump_connect_generation(&state.connect_generation);
+
     if let Some(tx) = state.device_tx.lock().unwrap().as_ref() {
         let _ = tx.send(DeviceCommand::Disconnect);
     }
@@ -1027,6 +1155,8 @@ pub fn disconnect_device(state: &mut AppState) {
 /// file paths so a re-plug can reconnect without going through setup again.
 /// Stays on the current page; only the manual Disconnect button navigates.
 pub fn on_device_unplugged(state: &mut AppState) {
+    bump_connect_generation(&state.connect_generation);
+
     if let Some(tx) = state.device_tx.lock().unwrap().as_ref() {
         let _ = tx.send(DeviceCommand::Disconnect);
     }
