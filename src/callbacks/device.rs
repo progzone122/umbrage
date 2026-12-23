@@ -6,10 +6,10 @@ use std::sync::Arc;
 use qtbridge::{invoke_method, QmlMethodInvoker, QmlObject};
 
 use penumbra_mtk::hacc::{BootPartition, IntoBytes, LockState, OFFSET_SLOT_SUFFIX};
-use penumbra_mtk::port::{MtkPort, PortBackend, PortType};
+use penumbra_mtk::port::{ConnectionType, MtkPort, PortBackend, PortType};
 use penumbra_mtk::Storage;
 use umbrage::connection::{
-    should_retry_after_reenumeration, wait_for_reenumeration, PortIdentity, ReenumerationOutcome,
+    should_wait_for_brom_reenumeration, wait_for_reenumeration, PortIdentity, ReenumerationOutcome,
     ReenumerationTimeouts, DA_MODE_FAILED_STAGE, INITIAL_PORT_POLL_INTERVAL,
     MAX_REENUMERATION_RETRIES,
 };
@@ -329,8 +329,9 @@ fn notify_connection_success(
 }
 
 /// Waits for an MTK device, connects, handshakes and enters DA mode.
-/// On `0x2001` or unknown BrPl/XFlash protocol errors, discards the handle,
-/// waits for USB re-enumeration, and retries on a fresh `Device`.
+/// When a Preloader session rejects DA upload with a DAA verification error
+/// (`0x2001` or `0x7024`), waits briefly for a BROM reset and retries on a
+/// fresh `Device`.
 fn connect_on_worker(
     device: &mut Option<penumbra_mtk::Device<'static, PortType>>,
     task: ConnectTask,
@@ -451,7 +452,10 @@ fn connect_on_worker(
             return;
         }
 
-        if attempt >= MAX_REENUMERATION_RETRIES || !should_retry_after_reenumeration(&err) {
+        let prev_conn_type = dev.get_connection_type();
+        if attempt >= MAX_REENUMERATION_RETRIES
+            || !should_wait_for_brom_reenumeration(stage, prev_conn_type, &err)
+        {
             close_device(dev);
             notify_connection_error(invoker, task.generation, stage, &err);
             return;
@@ -459,8 +463,9 @@ fn connect_on_worker(
 
         let prev_identity = PortIdentity::from_port(dev.port());
         close_device(dev);
+        let formatted_err = umbrage::connection::classify_connection_error(stage, &err).raw_message;
         log(format!(
-            "{stage} ({err}); discarding device handle and waiting for USB re-enumeration..."
+            "Preloader rejected DA ({formatted_err}); waiting up to 3s to see if device resets into BROM mode..."
         ));
 
         match wait_for_reenumeration(
@@ -469,10 +474,20 @@ fn connect_on_worker(
             is_cancelled,
             log,
         ) {
-            ReenumerationOutcome::Reconnected(new_port) => {
+            ReenumerationOutcome::Reconnected(mut new_port) => {
+                let new_mode = new_port.connection_type();
+                let new_name = new_port.get_port_name();
+                if new_mode != ConnectionType::Brom {
+                    let _ = new_port.close();
+                    log(format!(
+                        "Device re-enumerated in {new_mode:?} mode ({new_name}) instead of BROM; reporting DAA error"
+                    ));
+                    notify_connection_error(invoker, task.generation, stage, &err);
+                    return;
+                }
+
                 log(format!(
-                    "Re-enumerated port ready: {} (retrying attempt {}/{})",
-                    new_port.get_port_name(),
+                    "Device re-enumerated in BROM mode ({new_name}); retrying connection on fresh Device (attempt {}/{})",
                     attempt + 2,
                     MAX_REENUMERATION_RETRIES + 1
                 ));
@@ -480,16 +495,13 @@ fn connect_on_worker(
             }
             ReenumerationOutcome::Cancelled => return,
             ReenumerationOutcome::DisconnectTimeout => {
-                log(
-                    "Device did not disconnect after unknown error; reporting original error"
-                        .to_string(),
-                );
+                log("Device did not reset into BROM within 3s; reporting DAA error".to_string());
                 notify_connection_error(invoker, task.generation, stage, &err);
                 return;
             }
             ReenumerationOutcome::AppearTimeout => {
                 log(
-                    "Timed out waiting for USB device to reappear; reporting original error"
+                    "Device disconnected after Preloader DAA error and did not reappear within 10s; reporting DAA error"
                         .to_string(),
                 );
                 notify_connection_error(invoker, task.generation, stage, &err);

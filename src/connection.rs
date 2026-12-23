@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use penumbra_mtk::error::{BrPlError, BrPlErrorKind, Error, XFlashError, XFlashErrorKind};
+use penumbra_mtk::error::{BrPlError, BrPlErrorKind, Error};
 use penumbra_mtk::port::{ConnectionType, MtkPort, PortBackend, PortLocation, PortType};
 
 pub const AUTH_ALREADY_EXECUTED_HINT: &str = "The AUTH command has already been executed and cannot be repeated. Please perform a hard reboot of your device before trying again.";
@@ -10,7 +10,7 @@ pub const BRPL_DA_IMAGE_SIG_VERIFY_FAIL: u16 = 0x2001;
 pub const MAX_REENUMERATION_RETRIES: usize = 1;
 pub const INITIAL_PORT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub const REENUMERATION_POLL_INTERVAL: Duration = Duration::from_millis(100);
-pub const REENUMERATION_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const REENUMERATION_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const REENUMERATION_APPEAR_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,28 +97,12 @@ pub fn classify_connection_error(stage: &str, err: &Error) -> ConnectionErrorInf
     }
 }
 
-pub fn is_unknown_error(err: &Error) -> bool {
-    matches!(
-        err,
-        Error::BrPl(BrPlError {
-            kind: BrPlErrorKind::Unknown,
-            ..
-        }) | Error::XFlash(XFlashError {
-            kind: XFlashErrorKind::Unknown,
-            ..
-        })
-    )
-}
-
-pub fn should_retry_after_reenumeration(err: &Error) -> bool {
-    is_unknown_error(err)
-        || matches!(
-            err,
-            Error::BrPl(BrPlError {
-                code: BRPL_DA_IMAGE_SIG_VERIFY_FAIL,
-                ..
-            })
-        )
+pub fn should_wait_for_brom_reenumeration(
+    stage: &str,
+    conn_type: ConnectionType,
+    err: &Error,
+) -> bool {
+    conn_type == ConnectionType::Preloader && is_send_da_daa_error(stage, err)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +204,8 @@ pub fn wait_for_reenumeration_with<P: PortProber>(
         match prober.find_device() {
             Ok(None) => {
                 on_log(
-                    "USB disconnect detected, waiting for device to re-enumerate...".to_string(),
+                    "USB disconnect detected, waiting for device to re-enumerate in BROM mode..."
+                        .to_string(),
                 );
                 break;
             }

@@ -7,10 +7,10 @@ use penumbra_mtk::error::{
 use penumbra_mtk::port::{ConnectionType, PortLocation};
 use umbrage::connection::{
     classify_connection_error, decide_auto_reconnect, is_cmd_exec_more_than_once,
-    is_send_da_daa_error, is_unknown_error, should_retry_after_reenumeration,
-    wait_for_reenumeration_with, AutoReconnectAction, PortIdentity, PortProber, ReconnectContext,
-    ReenumerationOutcome, ReenumerationTimeouts, AUTH_ALREADY_EXECUTED_HINT,
-    DAA_VERIFICATION_FAILED_HINT, DA_MODE_FAILED_STAGE,
+    is_send_da_daa_error, should_wait_for_brom_reenumeration, wait_for_reenumeration_with,
+    AutoReconnectAction, PortIdentity, PortProber, ReconnectContext, ReenumerationOutcome,
+    ReenumerationTimeouts, AUTH_ALREADY_EXECUTED_HINT, DAA_VERIFICATION_FAILED_HINT,
+    DA_MODE_FAILED_STAGE, REENUMERATION_DISCONNECT_TIMEOUT,
 };
 
 #[test]
@@ -182,45 +182,66 @@ fn classifies_0x2001_and_0x7024_from_send_da_as_daa_error() {
 }
 
 #[test]
-fn recognizes_0x2001_and_unknown_errors_for_reenumeration() {
-    let err_2001 = Error::from(BrPlError::from_code(0x2001));
-    assert!(is_unknown_error(&err_2001));
-    assert!(should_retry_after_reenumeration(&err_2001));
+fn waits_for_brom_only_on_preloader_send_da_daa_errors() {
+    assert_eq!(REENUMERATION_DISCONNECT_TIMEOUT, Duration::from_secs(3));
+    assert_eq!(
+        ReenumerationTimeouts::default().disconnect_timeout,
+        Duration::from_secs(3)
+    );
 
-    // Stay resilient if Penumbra adds a named BrPlErrorKind variant for 0x2001 later.
+    let err_2001 = Error::from(BrPlError::from_code(0x2001));
     let named_2001 = Error::BrPl(BrPlError {
         kind: BrPlErrorKind::DaOverlap,
         code: 0x2001,
     });
-    assert!(!is_unknown_error(&named_2001));
-    assert!(should_retry_after_reenumeration(&named_2001));
+    let err_7024 = Error::from(BrPlError::from_code(0x7024));
 
-    for err in [
+    for err in [&err_2001, &named_2001, &err_7024] {
+        assert!(should_wait_for_brom_reenumeration(
+            DA_MODE_FAILED_STAGE,
+            ConnectionType::Preloader,
+            err
+        ));
+        assert!(!should_wait_for_brom_reenumeration(
+            DA_MODE_FAILED_STAGE,
+            ConnectionType::Brom,
+            err
+        ));
+        assert!(!should_wait_for_brom_reenumeration(
+            DA_MODE_FAILED_STAGE,
+            ConnectionType::Da,
+            err
+        ));
+        assert!(!should_wait_for_brom_reenumeration(
+            "Init failed",
+            ConnectionType::Preloader,
+            err
+        ));
+        assert!(!should_wait_for_brom_reenumeration(
+            "Build failed",
+            ConnectionType::Preloader,
+            err
+        ));
+    }
+
+    let excluded = [
         Error::from(BrPlError::from_code(0x3042)),
         Error::from(XFlashError::from_code(0xFFFFFFFF)),
-        Error::from(XFlashError::from_code(0xC0990001)),
-    ] {
-        assert!(is_unknown_error(&err));
-        assert!(should_retry_after_reenumeration(&err));
-    }
-}
-
-#[test]
-fn excludes_xml_unknown_and_known_actionable_errors() {
-    let cases = [
         Error::Xml(XmlError::from_message(b"Some vendor XML error")),
         Error::from(BrPlError::from_code(0x1D0C)),
         Error::from(BrPlError::from_code(0x7017)),
-        Error::from(BrPlError::from_code(0x7024)),
         Error::from(BrPlError::from_code(0x1D0D)),
         Error::Timeout,
         Error::from(ConnectionError::PortNotFound),
         Error::from(ProtocolError::PreloaderNeeded),
     ];
 
-    for err in cases {
-        assert!(!is_unknown_error(&err));
-        assert!(!should_retry_after_reenumeration(&err));
+    for err in excluded {
+        assert!(!should_wait_for_brom_reenumeration(
+            DA_MODE_FAILED_STAGE,
+            ConnectionType::Preloader,
+            &err
+        ));
     }
 }
 
