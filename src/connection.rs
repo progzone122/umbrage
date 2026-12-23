@@ -4,6 +4,8 @@ use penumbra_mtk::error::{BrPlError, BrPlErrorKind, Error, XFlashError, XFlashEr
 use penumbra_mtk::port::{ConnectionType, MtkPort, PortBackend, PortLocation, PortType};
 
 pub const AUTH_ALREADY_EXECUTED_HINT: &str = "The AUTH command has already been executed and cannot be repeated. Please perform a hard reboot of your device before trying again.";
+pub const DA_MODE_FAILED_STAGE: &str = "DA mode failed";
+pub const DAA_VERIFICATION_FAILED_HINT: &str = "DAA signature verification failed. Select a matching auth file or signed DA for this device, or reconnect the device directly in BROM mode.";
 pub const BRPL_DA_IMAGE_SIG_VERIFY_FAIL: u16 = 0x2001;
 pub const MAX_REENUMERATION_RETRIES: usize = 1;
 pub const INITIAL_PORT_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -44,7 +46,41 @@ pub fn is_cmd_exec_more_than_once(err: &Error) -> bool {
     )
 }
 
+pub fn is_send_da_daa_error(stage: &str, err: &Error) -> bool {
+    stage == DA_MODE_FAILED_STAGE
+        && matches!(
+            err,
+            Error::BrPl(
+                BrPlError {
+                    code: BRPL_DA_IMAGE_SIG_VERIFY_FAIL,
+                    ..
+                } | BrPlError {
+                    kind: BrPlErrorKind::DaaSigVfyFailed,
+                    ..
+                }
+            )
+        )
+}
+
 pub fn classify_connection_error(stage: &str, err: &Error) -> ConnectionErrorInfo {
+    if is_send_da_daa_error(stage, err) {
+        let raw_message = match err {
+            Error::BrPl(BrPlError {
+                kind: BrPlErrorKind::Unknown,
+                code,
+            }) => format!(
+                "{stage}: Preloader/Brom error: SEC: DAA signature verification failed (code: {code:#06x})"
+            ),
+            _ => format!("{stage}: {err}"),
+        };
+
+        return ConnectionErrorInfo {
+            raw_message,
+            user_hint: Some(DAA_VERIFICATION_FAILED_HINT),
+            requires_hard_reboot: false,
+        };
+    }
+
     let raw_message = format!("{stage}: {err}");
     if is_cmd_exec_more_than_once(err) {
         return ConnectionErrorInfo {

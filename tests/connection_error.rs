@@ -6,10 +6,11 @@ use penumbra_mtk::error::{
 };
 use penumbra_mtk::port::{ConnectionType, PortLocation};
 use umbrage::connection::{
-    classify_connection_error, decide_auto_reconnect, is_cmd_exec_more_than_once, is_unknown_error,
-    should_retry_after_reenumeration, wait_for_reenumeration_with, AutoReconnectAction,
-    PortIdentity, PortProber, ReconnectContext, ReenumerationOutcome, ReenumerationTimeouts,
-    AUTH_ALREADY_EXECUTED_HINT,
+    classify_connection_error, decide_auto_reconnect, is_cmd_exec_more_than_once,
+    is_send_da_daa_error, is_unknown_error, should_retry_after_reenumeration,
+    wait_for_reenumeration_with, AutoReconnectAction, PortIdentity, PortProber, ReconnectContext,
+    ReenumerationOutcome, ReenumerationTimeouts, AUTH_ALREADY_EXECUTED_HINT,
+    DAA_VERIFICATION_FAILED_HINT, DA_MODE_FAILED_STAGE,
 };
 
 #[test]
@@ -140,6 +141,44 @@ fn fast_timeouts() -> ReenumerationTimeouts {
         disconnect_timeout: Duration::from_millis(25),
         appear_timeout: Duration::from_millis(25),
     }
+}
+
+#[test]
+fn classifies_0x2001_and_0x7024_from_send_da_as_daa_error() {
+    let err_2001 = Error::from(BrPlError::from_code(0x2001));
+    assert!(is_send_da_daa_error(DA_MODE_FAILED_STAGE, &err_2001));
+
+    let info_2001 = classify_connection_error(DA_MODE_FAILED_STAGE, &err_2001);
+    assert!(!info_2001.requires_hard_reboot);
+    assert_eq!(info_2001.user_hint, Some(DAA_VERIFICATION_FAILED_HINT));
+    assert_eq!(
+        info_2001.raw_message,
+        "DA mode failed: Preloader/Brom error: SEC: DAA signature verification failed (code: 0x2001)"
+    );
+
+    let named_2001 = Error::BrPl(BrPlError {
+        kind: BrPlErrorKind::DaaSigVfyFailed,
+        code: 0x2001,
+    });
+    let info_named = classify_connection_error(DA_MODE_FAILED_STAGE, &named_2001);
+    assert_eq!(info_named.user_hint, Some(DAA_VERIFICATION_FAILED_HINT));
+    assert_eq!(
+        info_named.raw_message,
+        "DA mode failed: Preloader/Brom error: SEC: DAA signature verification failed (code: 0x2001)"
+    );
+
+    let err_7024 = Error::from(BrPlError::from_code(0x7024));
+    assert!(is_send_da_daa_error(DA_MODE_FAILED_STAGE, &err_7024));
+    let info_7024 = classify_connection_error(DA_MODE_FAILED_STAGE, &err_7024);
+    assert_eq!(info_7024.user_hint, Some(DAA_VERIFICATION_FAILED_HINT));
+    assert!(info_7024.raw_message.contains("0x7024"));
+
+    assert!(!is_send_da_daa_error("Init failed", &err_2001));
+    let info_init = classify_connection_error("Init failed", &err_2001);
+    assert_eq!(info_init.user_hint, None);
+    assert!(info_init
+        .raw_message
+        .contains("Unknown error (code: 0x2001)"));
 }
 
 #[test]

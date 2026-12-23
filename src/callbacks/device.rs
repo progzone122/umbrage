@@ -10,7 +10,8 @@ use penumbra_mtk::port::{MtkPort, PortBackend, PortType};
 use penumbra_mtk::Storage;
 use umbrage::connection::{
     should_retry_after_reenumeration, wait_for_reenumeration, PortIdentity, ReenumerationOutcome,
-    ReenumerationTimeouts, INITIAL_PORT_POLL_INTERVAL, MAX_REENUMERATION_RETRIES,
+    ReenumerationTimeouts, DA_MODE_FAILED_STAGE, INITIAL_PORT_POLL_INTERVAL,
+    MAX_REENUMERATION_RETRIES,
 };
 
 use crate::state::{AppState, Page};
@@ -419,7 +420,7 @@ fn connect_on_worker(
 
             log("Entering DA mode...".to_string());
             if let Err(e) = dev.enter_da_mode() {
-                Some(("DA mode failed", e))
+                Some((DA_MODE_FAILED_STAGE, e))
             } else {
                 None
             }
