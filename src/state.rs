@@ -1,9 +1,9 @@
 use std::env;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use qtbridge::{QmlObject, qobject};
+use qtbridge::{qobject, QmlObject};
 use umbrage::connection::{AutoReconnectAction, ReconnectContext};
 
 use crate::callbacks;
@@ -42,6 +42,7 @@ pub struct AppState {
     pub(crate) connection_error: String,
     pub(crate) connection_error_hint: String,
     pub(crate) connection_requires_reboot: bool,
+    pub(crate) connect_generation: Arc<AtomicI32>,
     pub(crate) device_tx: Arc<Mutex<Option<Sender<DeviceCommand>>>>,
     pub(crate) need_setup: bool,
     pub(crate) missing_setup: String,
@@ -473,8 +474,10 @@ impl AppState {
     }
 
     #[qslot]
+    #[allow(clippy::too_many_arguments)]
     fn connection_finished(
         &mut self,
+        generation: i32,
         success: bool,
         message: String,
         hint: String,
@@ -484,6 +487,7 @@ impl AppState {
     ) {
         callbacks::device::connection_finished(
             self,
+            generation,
             success,
             message,
             hint,
@@ -633,6 +637,7 @@ impl Default for AppState {
             connection_error: String::new(),
             connection_error_hint: String::new(),
             connection_requires_reboot: false,
+            connect_generation: Arc::new(AtomicI32::new(0)),
             device_tx: Arc::new(Mutex::new(None)),
             need_setup: false,
             missing_setup: String::new(),
