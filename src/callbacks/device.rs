@@ -1355,90 +1355,15 @@ pub fn set_bootloader_lock(state: &mut AppState, unlock: bool) {
     let _ = tx.send(DeviceCommand::SetBootloaderLock { unlock, invoker });
 }
 
-pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, directory: String) {
-    let targets: Vec<PartitionTarget> = match serde_json::from_value(partitions) {
-        Ok(t) => t,
-        Err(e) => {
-            state.partition_progress(format!("ERROR: Failed to parse partitions: {e}"), -1);
-            state.append_log(format!("ERROR: Failed to parse partitions: {e}"));
-            return;
-        }
-    };
-
-    let directory = umbrage::file_uri_to_path(&directory);
-
-    if !state.connected {
-        state.partition_progress("ERROR: No device connected".to_string(), -1);
-        state.append_log("ERROR: No device connected".to_string());
-        return;
-    }
-
-    if targets.is_empty() {
-        state.partition_progress("ERROR: No partitions selected".to_string(), -1);
-        state.append_log("ERROR: No partitions selected".to_string());
-        return;
-    }
-
-    let log_invoker = state.get_qml_method_invoker();
-    let progress_invokers: Vec<QmlMethodInvoker> = (0..targets.len())
-        .map(|_| state.get_qml_method_invoker())
-        .collect();
-
-    let tx = { state.device_tx.lock().unwrap().clone() };
-    let Some(tx) = tx else {
-        state.partition_progress("ERROR: No device connection available".to_string(), -1);
-        return;
-    };
-
-    let _ = tx.send(DeviceCommand::ReadPartitions {
-        targets,
-        directory,
-        log_invoker,
-        progress_invokers,
-    });
-}
-
-pub fn write_partitions(state: &mut AppState, partitions: serde_json::Value) {
-    let targets: Vec<PartitionTarget> = match serde_json::from_value(partitions) {
-        Ok(t) => t,
-        Err(e) => {
-            state.partition_progress(format!("ERROR: Failed to parse partitions: {e}"), -1);
-            state.append_log(format!("ERROR: Failed to parse partitions: {e}"));
-            return;
-        }
-    };
-
-    if !state.connected {
-        state.partition_progress("ERROR: No device connected".to_string(), -1);
-        state.append_log("ERROR: No device connected".to_string());
-        return;
-    }
-
-    if targets.is_empty() {
-        state.partition_progress("ERROR: No partitions selected".to_string(), -1);
-        state.append_log("ERROR: No partitions selected".to_string());
-        return;
-    }
-
-    let log_invoker = state.get_qml_method_invoker();
-    let progress_invokers: Vec<QmlMethodInvoker> = (0..targets.len())
-        .map(|_| state.get_qml_method_invoker())
-        .collect();
-
-    let tx = { state.device_tx.lock().unwrap().clone() };
-    let Some(tx) = tx else {
-        state.partition_progress("ERROR: No device connection available".to_string(), -1);
-        return;
-    };
-
-    let _ = tx.send(DeviceCommand::WritePartitions {
-        targets,
-        log_invoker,
-        progress_invokers,
-    });
-}
-
-pub fn erase_partitions(state: &mut AppState, partitions: serde_json::Value) {
+fn dispatch_partition_command(
+    state: &mut AppState,
+    partitions: serde_json::Value,
+    build_cmd: impl FnOnce(
+        Vec<PartitionTarget>,
+        QmlMethodInvoker,
+        Vec<QmlMethodInvoker>,
+    ) -> DeviceCommand,
+) {
     let targets: Vec<PartitionTarget> = match serde_json::from_value(partitions) {
         Ok(t) => t,
         Err(e) => {
@@ -1476,11 +1401,52 @@ pub fn erase_partitions(state: &mut AppState, partitions: serde_json::Value) {
         return;
     };
 
-    let _ = tx.send(DeviceCommand::ErasePartitions {
-        targets,
-        log_invoker,
-        progress_invokers,
-    });
+    if tx
+        .send(build_cmd(targets, log_invoker, progress_invokers))
+        .is_err()
+    {
+        let msg = "ERROR: Device worker channel disconnected".to_string();
+        state.append_log(msg.clone());
+        state.partition_finished(false, msg);
+    }
+}
+
+pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, directory: String) {
+    let directory = umbrage::file_uri_to_path(&directory);
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::ReadPartitions {
+            targets,
+            directory,
+            log_invoker,
+            progress_invokers,
+        },
+    );
+}
+
+pub fn write_partitions(state: &mut AppState, partitions: serde_json::Value) {
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::WritePartitions {
+            targets,
+            log_invoker,
+            progress_invokers,
+        },
+    );
+}
+
+pub fn erase_partitions(state: &mut AppState, partitions: serde_json::Value) {
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::ErasePartitions {
+            targets,
+            log_invoker,
+            progress_invokers,
+        },
+    );
 }
 
 pub fn run_read_write_operations(state: &mut AppState, operations: serde_json::Value) {
