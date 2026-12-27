@@ -16,6 +16,7 @@
         <file alias="terminal_icon.svg">Assets/terminal_icon.svg</file>
         <file alias="umbrage-icon.svg">Assets/umbrage-icon.svg</file>
         <file alias="umbrage-icon2.svg">Assets/umbrage-icon2.svg</file>
+        <file alias="umbrage-winter-icon2.svg">Assets/umbrage-winter-icon2.svg</file>
         <file alias="usb_connected.svg">Assets/usb_connected.svg</file>
         <file alias="vendor-icon.svg">Assets/vendor-icon.svg</file>
         <file alias="choose-dir-icon.svg">Assets/choose-dir-icon.svg</file>

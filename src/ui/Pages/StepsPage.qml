@@ -13,7 +13,7 @@ StackView {
         {
             title: "Hi! It`s Umbrage!",
             text: "Before we begin, would you like to use a user repository to retrieve the templates, or would you prefer to specify your own files?",
-            image: "qrc:/assets/umbrage-icon2.svg",
+            image: stepStack.isWinter() ? "qrc:/assets/umbrage-winter-icon2.svg" : "qrc:/assets/umbrage-icon2.svg",
             buttons: [
                 {
                     text: "Use Templates",
@@ -101,6 +101,11 @@ StackView {
     }
 
     Component.onCompleted: pushStep(0)
+
+    function isWinter() {
+        var month = new Date().getMonth();
+        return month === 11 || month === 0 || month === 1;
+    }
 
     function pushStep(step) {
         var stepData = stepStack.steps[step];
