@@ -19,6 +19,7 @@ Page {
     // ""                               -> welcome content
     // "read"                           -> read partitions panel
     // "write"                          -> write partitions panel
+    // "erase"                          -> erase partitions panel
     // "advanced_read_write_operations" -> raw address read/write stack
     // "export_template"                -> export template stack
     property string currentOperation: ""
@@ -145,6 +146,11 @@ Page {
                     text: "Write partitions"
                 },
                 {
+                    key: "erase",
+                    section: "flashing",
+                    text: "Erase partitions"
+                },
+                {
                     key: "advanced_read_write_operations",
                     section: "flashing",
                     text: "Advanced Read/Write"
@@ -259,17 +265,17 @@ Page {
                 }
             }
 
-            // Operation panel (read / write partitions).
+            // Operation panel (read / write / erase partitions).
             OperationPanel {
                 id: operationPanel
 
-                visible: page.currentOperation == "read" || page.currentOperation == "write"
+                visible: page.currentOperation === "read" || page.currentOperation === "write" || page.currentOperation === "erase"
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                title: page.currentOperation === "read" ? qsTr("Read partitions") : qsTr("Write partitions")
-                actionText: page.currentOperation === "read" ? qsTr("Read partitions") : qsTr("Write partitions")
+                title: page.currentOperation === "read" ? qsTr("Read partitions") : page.currentOperation === "write" ? qsTr("Write partitions") : qsTr("Erase partitions")
+                actionText: page.currentOperation === "read" ? qsTr("Read partitions") : page.currentOperation === "write" ? qsTr("Write partitions") : qsTr("Erase partitions")
                 partitions: page.partitions
                 operation: page.currentOperation
                 directory: page.outputDirectory
@@ -649,13 +655,13 @@ Page {
     }
 
     function openOperationDialog() {
-        var isRead = page.currentOperation === "read";
-        operationDialog.title = isRead ? qsTr("Read partitions") : qsTr("Write partitions");
-        operationDialog.confirmText = isRead ? qsTr("Read") : qsTr("Write");
-        var log = (isRead ? qsTr("Reading ") : qsTr("Writing ")) + operationPanel.checkedCount + qsTr(" partitions…");
-        if (isRead && page.outputDirectory !== "")
-            log += qsTr("To: %1\n").arg(page.outputDirectory);
-        operationDialog.logText = log;
+        var op = page.currentOperation;
+        operationDialog.title = op === "read" ? qsTr("Read partitions") : op === "write" ? qsTr("Write partitions") : qsTr("Erase partitions");
+        operationDialog.description = "";
+        operationDialog.confirmText = op === "read" ? qsTr("Read") : op === "write" ? qsTr("Write") : qsTr("Erase");
+        operationDialog.confirm = false;
+        operationDialog.busy = false;
+        operationDialog.logText = "";
         operationDialog.progress = -1;
         operationDialog.progressText = "";
         operationDialog.open();
@@ -755,23 +761,29 @@ Page {
         }
     }
 
-    // Confirmation dialog for read / write.
+    // Confirmation dialog for read / write / erase.
     ModalDialog {
         id: operationDialog
 
         // The transfer can't be interrupted mid-flight, so Cancel is hidden
         // while it runs.
         showCancel: !operationDialog.busy
+        cancelText: operationDialog.confirm && !operationDialog.busy ? qsTr("Close") : qsTr("Cancel")
 
         onConfirmed: {
-            var isRead = page.currentOperation === "read";
-            operationDialog.logText += (isRead ? "Reading " : "Writing ") + operationPanel.checkedCount + " partitions…\n";
+            var op = page.currentOperation;
+            var verb = op === "read" ? qsTr("Reading ") : op === "write" ? qsTr("Writing ") : qsTr("Erasing ");
+            var log = verb + operationPanel.checkedCount + qsTr(" partitions…\n");
+            if (op === "read" && page.outputDirectory !== "")
+                log += qsTr("To: %1\n").arg(page.outputDirectory);
+
+            operationDialog.logText = log;
             operationDialog.busy = true;
             operationDialog.progress = 0;
             operationDialog.progressText = "";
 
             // Build the JSON payload of checked partitions; writes carry the
-            // file path, reads only the names.
+            // file path, reads and erases only use the names.
             var selected = [];
             for (var i = 0; i < page.partitions.length; ++i) {
                 var entry = page.partitions[i];
@@ -783,10 +795,12 @@ Page {
                 });
             }
 
-            if (isRead) {
+            if (op === "read") {
                 AppState.readPartitions(selected, page.outputDirectory);
-            } else {
+            } else if (op === "write") {
                 AppState.writePartitions(selected);
+            } else if (op === "erase") {
+                AppState.erasePartitions(selected);
             }
         }
 
@@ -806,6 +820,8 @@ Page {
                 operationDialog.progress = success ? 1 : -1;
                 operationDialog.progressText = message;
                 operationDialog.logText += message + "\n";
+                if (success)
+                    operationDialog.confirmEnabled = false;
             }
         }
     }
