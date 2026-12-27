@@ -608,6 +608,7 @@ pub(crate) struct RawOperation {
     action: String,
     start_address: String,
     end_address: String,
+    #[serde(default)]
     file: String,
 }
 
@@ -908,15 +909,15 @@ fn run_read_write_operations_on_worker(
         let length = end - start;
         let label = format!("0x{start:x}-0x{end:x}");
 
-        if op.file.trim().is_empty() {
-            log(format!("ERROR: No file specified for {label}."));
-            failures += 1;
-            continue;
-        }
-        let path = umbrage::file_uri_to_path(&op.file);
-
         match op.action.as_str() {
             "read" => {
+                if op.file.trim().is_empty() {
+                    log(format!("ERROR: No file specified for {label}."));
+                    failures += 1;
+                    continue;
+                }
+                let path = umbrage::file_uri_to_path(&op.file);
+
                 log(format!(
                     "Reading {label} ({}) -> {path}...",
                     format_size(length)
@@ -969,6 +970,13 @@ fn run_read_write_operations_on_worker(
                 }
             }
             "write" => {
+                if op.file.trim().is_empty() {
+                    log(format!("ERROR: No file specified for {label}."));
+                    failures += 1;
+                    continue;
+                }
+                let path = umbrage::file_uri_to_path(&op.file);
+
                 log(format!(
                     "Writing {label} ({}) <- {path}...",
                     format_size(length)
@@ -1032,6 +1040,39 @@ fn run_read_write_operations_on_worker(
                     failures += 1;
                 } else {
                     log(format!("Finished writing {label} <- {path}."));
+                }
+            }
+            "erase" => {
+                log(format!("Erasing {label} ({})...", format_size(length)));
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let lbl = label.clone();
+                let res = dev.erase_offset(start, length, user_section, move |done, total| {
+                    let (norm_done, norm_total) =
+                        normalize_erase_progress(done, total, Some(length))
+                            .unwrap_or((done, total));
+                    if let Some(pct) =
+                        compute_transfer_progress(index, count, &pct_cell, norm_done, norm_total)
+                    {
+                        invoke_method!(
+                            inv,
+                            "readWriteProgress",
+                            format!(
+                                "ERASE {lbl}: {} / {}",
+                                format_size(norm_done),
+                                format_size(norm_total)
+                            ),
+                            pct
+                        );
+                    }
+                });
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to erase {label}: {e}"));
+                    failures += 1;
+                } else {
+                    log(format!("Finished erasing {label}."));
                 }
             }
             other => {
@@ -1746,5 +1787,31 @@ mod tests {
             compute_transfer_progress(1, 2, &pct_cell, 100, 100),
             Some(100)
         );
+    }
+
+    #[test]
+    fn raw_operation_deserializes_erase_without_file() {
+        let with_empty: super::RawOperation = serde_json::from_value(serde_json::json!({
+            "action": "erase",
+            "startAddress": "0x0",
+            "endAddress": "0x1000",
+            "file": ""
+        }))
+        .unwrap();
+        assert_eq!(with_empty.action, "erase");
+        assert_eq!(with_empty.start_address, "0x0");
+        assert_eq!(with_empty.end_address, "0x1000");
+        assert_eq!(with_empty.file, "");
+
+        let omitted: super::RawOperation = serde_json::from_value(serde_json::json!({
+            "action": "erase",
+            "startAddress": "0x2000",
+            "endAddress": "0x4000"
+        }))
+        .unwrap();
+        assert_eq!(omitted.action, "erase");
+        assert_eq!(omitted.start_address, "0x2000");
+        assert_eq!(omitted.end_address, "0x4000");
+        assert_eq!(omitted.file, "");
     }
 }
