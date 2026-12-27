@@ -31,8 +31,8 @@ Page {
     property int pendingFileIndex: -1
     property string outputDirectory: ""
 
-    // Queued raw address read/write operations:
-    // { action: "read" | "write", startAddress, endAddress, file }
+    // Queued raw address read/write/erase operations:
+    // { action: "read" | "write" | "erase", startAddress, endAddress, file }
     property var readWriteOperations: []
 
     // { name, description, da, auth, preloader, default }
@@ -472,9 +472,15 @@ Page {
             return;
 
         var hasWrite = false;
+        var hasErase = false;
         var lines = [];
         for (var i = 0; i < ops.length; ++i) {
             var op = ops[i];
+            if (op.action === "erase") {
+                hasErase = true;
+                lines.push("ㅤ• <b>ERASE</b> " + page.escapeHtml(op.startAddress) + " - " + page.escapeHtml(op.endAddress));
+                continue;
+            }
             var isWrite = op.action === "write";
             if (isWrite)
                 hasWrite = true;
@@ -485,8 +491,12 @@ Page {
         }
 
         var description = qsTr("The following %1 raw flash operation(s) will be executed:<p>%2</p>").arg(ops.length).arg(lines.join("<br>"));
-        if (hasWrite)
+        if (hasWrite && hasErase)
+            description += qsTr("<br>⚠️ Writing or erasing raw flash addresses can <b>permanently corrupt</b> or <b>HARD BRICK</b> the device if the addresses or files are incorrect!");
+        else if (hasWrite)
             description += qsTr("<br>⚠️ Writing to raw flash addresses can <b>permanently corrupt</b> or <b>HARD BRICK</b> the device if the addresses or files are incorrect!");
+        else if (hasErase)
+            description += qsTr("<br>⚠️ Erasing raw flash addresses can <b>permanently corrupt</b> or <b>HARD BRICK</b> the device if the addresses are incorrect!");
 
         readWriteDialog.title = qsTr("Run raw operations?");
         readWriteDialog.description = description;

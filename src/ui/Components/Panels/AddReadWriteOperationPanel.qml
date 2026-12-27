@@ -7,7 +7,7 @@ import UmbrageUtils 1.0
 import Components 1.0
 import UmbrageKit 1.0
 
-// Form panel for creating or editing a raw address read/write operation.
+// Form panel for creating or editing a raw address read/write/erase operation.
 Item {
     id: root
 
@@ -28,7 +28,7 @@ Item {
     readonly property bool endValid: root.cleanEnd !== ""
     readonly property bool rangeValid: root.startValid && root.endValid && root.compareHex(root.cleanStart, root.cleanEnd) < 0
     readonly property bool fileValid: root.filePath.trim() !== ""
-    readonly property bool canSave: root.rangeValid && root.fileValid
+    readonly property bool canSave: root.rangeValid && (root.action === "erase" || root.fileValid)
 
     readonly property string validationError: {
         if (root.startAddress.trim() !== "" && !root.startValid)
@@ -107,6 +107,10 @@ Item {
                     {
                         text: qsTr("Write"),
                         value: "write"
+                    },
+                    {
+                        text: qsTr("Erase"),
+                        value: "erase"
                     }
                 ]
 
@@ -124,6 +128,7 @@ Item {
             UChooserField {
                 id: fileChooser
 
+                visible: root.action !== "erase"
                 Layout.fillWidth: true
                 title: root.action === "write" ? qsTr("Input file") : qsTr("Output file")
                 placeholder: root.action === "write" ? qsTr("Choose file to write") : qsTr("Choose output file")
@@ -147,7 +152,7 @@ Item {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: (root.action === "write" && root.filePath === "") || root.filePath !== "" || root.validationError !== "" || root.rangeValid
+                visible: (root.action === "write" && root.filePath === "") || (root.action !== "erase" && root.filePath !== "") || root.validationError !== "" || root.rangeValid
                 spacing: 4
 
                 UText {
@@ -160,7 +165,7 @@ Item {
 
                 UText {
                     Layout.fillWidth: true
-                    visible: root.filePath !== ""
+                    visible: root.action !== "erase" && root.filePath !== ""
                     level: "small"
                     color: Qt.lighter(Styles.surfaceForeground, 0.7)
                     elide: Text.ElideMiddle
@@ -286,7 +291,7 @@ Item {
             action: root.action,
             startAddress: "0x" + root.cleanStart,
             endAddress: "0x" + root.cleanEnd,
-            file: root.filePath
+            file: root.action === "erase" ? "" : root.filePath
         }, root.editingIndex);
     }
 }
