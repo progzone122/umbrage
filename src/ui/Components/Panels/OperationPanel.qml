@@ -221,7 +221,7 @@ Item {
                     Layout.preferredHeight: 48
 
                     iconDisplay: Button.TextBesideIcon
-                    iconPath: root.isErase ? "qrc:/assets/trash-icon.svg" : "qrc:/assets/flash-icon.svg"
+                    iconPath: "qrc:/assets/flash-icon.svg"
                     text: root.actionText
                     backgroundColor: Styles.surfaceHigh
 
