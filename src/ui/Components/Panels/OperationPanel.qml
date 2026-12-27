@@ -53,7 +53,7 @@ Item {
 
     // An NVRAM or modem calibration partition is checked during erase.
     readonly property bool warningCalibration: {
-        if (!root.isErase)
+        if (root.isRead)
             return false;
         var names = partitionList.checkedNames;
         for (var i = 0; i < names.length; ++i) {
