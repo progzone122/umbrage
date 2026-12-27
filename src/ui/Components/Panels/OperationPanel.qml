@@ -7,7 +7,7 @@ import UmbrageUtils 1.0
 import Components 1.0
 import UmbrageKit 1.0
 
-// Right-hand panel for read/write partition operations. Styled to match
+// Right-hand panel for read/write/erase partition operations. Styled to match
 // MainMenu, only Styles.* tokens.
 Item {
     id: root
@@ -16,8 +16,12 @@ Item {
     property string actionText: ""
     property var partitions: []
 
-    // Show a "Choose file" button per row (write only).
-    property bool showChooseFile: false
+    // "read" | "write" | "erase"
+    property string operation: "read"
+
+    readonly property bool isRead: root.operation === "read"
+    readonly property bool isWrite: root.operation === "write"
+    readonly property bool isErase: root.operation === "erase"
 
     // Output directory for reads.
     property string directory: ""
@@ -32,20 +36,54 @@ Item {
     readonly property int checkedCount: partitionList.checkedCount
     readonly property bool canProceed: partitionList.canProceed
 
-    // A risky partition is checked AND this is a write (read never warns).
+    readonly property var hardBrickPartitions: ["preloader", "preloader_a", "preloader_b", "pgpt", "sgpt"]
+    readonly property var calibrationPartitions: ["nvram", "nvdata", "nvcfg", "protect1", "protect2", "protect_f", "protect_s", "proinfo", "persist"]
+
+    // A hard-brick partition is checked during write or erase (read never warns).
     readonly property bool warningHardBrick: {
-        if (!root.showChooseFile)
+        if (!root.isWrite && !root.isErase)
             return false;
-        var risky = ["preloader_a", "preloader_b", "preloader", "pgpt"];
         var names = partitionList.checkedNames;
         for (var i = 0; i < names.length; ++i) {
-            if (risky.indexOf(names[i]) !== -1)
+            if (root.hardBrickPartitions.indexOf(String(names[i]).toLowerCase()) !== -1)
+                return true;
+        }
+        return false;
+    }
+
+    // An NVRAM or modem calibration partition is checked during erase.
+    readonly property bool warningCalibration: {
+        if (!root.isErase)
+            return false;
+        var names = partitionList.checkedNames;
+        for (var i = 0; i < names.length; ++i) {
+            if (root.calibrationPartitions.indexOf(String(names[i]).toLowerCase()) !== -1)
                 return true;
         }
         return false;
     }
 
     property bool warningHardBrickAcknowledged: false
+    property bool warningCalibrationAcknowledged: false
+
+    readonly property bool hasUnacknowledgedHardBrick: root.warningHardBrick && !root.warningHardBrickAcknowledged
+    readonly property bool hasUnacknowledgedCalibration: root.warningCalibration && !root.warningCalibrationAcknowledged
+
+    onOperationChanged: {
+        root.warningHardBrickAcknowledged = false;
+        root.warningCalibrationAcknowledged = false;
+        menu.close();
+    }
+
+    onWarningHardBrickChanged: {
+        if (!root.warningHardBrick)
+            root.warningHardBrickAcknowledged = false;
+    }
+
+    onWarningCalibrationChanged: {
+        if (!root.warningCalibration)
+            root.warningCalibrationAcknowledged = false;
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -89,6 +127,7 @@ Item {
                     UButton {
                         id: menuButton
 
+                        visible: !root.isErase
                         Layout.preferredWidth: 48
                         Layout.preferredHeight: 48
                         Layout.alignment: Qt.AlignRight
@@ -125,13 +164,24 @@ Item {
 
                 WarningBlock {
                     Layout.fillWidth: true
-                    visible: root.warningHardBrick && !root.warningHardBrickAcknowledged
+                    visible: root.hasUnacknowledgedHardBrick || root.hasUnacknowledgedCalibration
 
                     title: qsTr("High level of risk")
-                    description: qsTr("Selecting these partitions for flashing may cause your device to become HARD BRICKED, with no possibility of recovery.")
+                    description: {
+                        if (root.hasUnacknowledgedHardBrick && root.hasUnacknowledgedCalibration)
+                            return qsTr("Selecting these partitions for erasing may permanently wipe IMEI and modem calibration data, and cause your device to become HARD BRICKED with no possibility of recovery.");
+                        if (root.hasUnacknowledgedHardBrick)
+                            return root.isErase ? qsTr("Selecting these partitions for erasing may cause your device to become HARD BRICKED, with no possibility of recovery.") : qsTr("Selecting these partitions for flashing may cause your device to become HARD BRICKED, with no possibility of recovery.");
+                        return qsTr("Erasing NVRAM or calibration partitions will permanently wipe your IMEI, MAC addresses, and modem calibration data unless you have a backup.");
+                    }
                     actionText: qsTr("I am sure of what I am doing")
 
-                    onAcknowledged: root.warningHardBrickAcknowledged = true
+                    onAcknowledged: {
+                        if (root.warningHardBrick)
+                            root.warningHardBrickAcknowledged = true;
+                        if (root.warningCalibration)
+                            root.warningCalibrationAcknowledged = true;
+                    }
                 }
 
                 PartitionList {
@@ -141,7 +191,7 @@ Item {
                     Layout.fillHeight: true
 
                     partitions: root.partitions
-                    showChooseFileButton: root.showChooseFile
+                    showChooseFileButton: root.isWrite
 
                     onChooseFileRequested: function (index) {
                         root.chooseFileRequested(index);
@@ -154,7 +204,7 @@ Item {
                 }
 
                 UButton {
-                    visible: !root.showChooseFile
+                    visible: root.isRead
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
 
@@ -171,14 +221,14 @@ Item {
                     Layout.preferredHeight: 48
 
                     iconDisplay: Button.TextBesideIcon
-                    iconPath: "qrc:/assets/flash-icon.svg"
+                    iconPath: root.isErase ? "qrc:/assets/trash-icon.svg" : "qrc:/assets/flash-icon.svg"
                     text: root.actionText
                     backgroundColor: Styles.surfaceHigh
 
-                    // Write needs a file per checked partition; read needs at
-                    // least one checked partition. Risky ones also require the
-                    // warning to be acknowledged.
-                    disabled: (root.showChooseFile ? !root.canProceed : root.checkedCount === 0) || (root.warningHardBrick && !root.warningHardBrickAcknowledged)
+                    // Write needs a file per checked partition; read and erase
+                    // need at least one checked partition. Risky ones also
+                    // require the warning to be acknowledged.
+                    disabled: (root.isWrite ? !root.canProceed : root.checkedCount === 0) || root.hasUnacknowledgedHardBrick || root.hasUnacknowledgedCalibration
 
                     onClicked: root.actionRequested()
                 }
@@ -194,17 +244,14 @@ Item {
     // Cleared only when a risky partition gets checked, so re-toggling safe
     // ones never re-shows the warning after a confirmation.
     function onToggle(index) {
-        var risky = ["preloader_a", "preloader_b", "preloader", "SGPT", "PGPT"];
         var entry = root.partitions[index];
-        if (!entry)
+        if (!entry || entry.checked)
             return;
 
-        // Only act on a risky partition that's currently unchecked.
-        if (risky.indexOf(entry.name) === -1)
-            return;
-        if (entry.checked)
-            return;
-
-        root.warningHardBrickAcknowledged = false;
+        var lower = String(entry.name).toLowerCase();
+        if (root.hardBrickPartitions.indexOf(lower) !== -1)
+            root.warningHardBrickAcknowledged = false;
+        if (root.calibrationPartitions.indexOf(lower) !== -1)
+            root.warningCalibrationAcknowledged = false;
     }
 }

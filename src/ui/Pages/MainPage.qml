@@ -271,7 +271,7 @@ Page {
                 title: page.currentOperation === "read" ? qsTr("Read partitions") : qsTr("Write partitions")
                 actionText: page.currentOperation === "read" ? qsTr("Read partitions") : qsTr("Write partitions")
                 partitions: page.partitions
-                showChooseFile: page.currentOperation === "write"
+                operation: page.currentOperation
                 directory: page.outputDirectory
 
                 onBackRequested: page.currentOperation = ""
