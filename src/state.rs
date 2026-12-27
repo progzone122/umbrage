@@ -523,6 +523,11 @@ impl AppState {
     }
 
     #[qslot]
+    fn erase_partitions(&mut self, partitions: serde_json::Value) {
+        callbacks::device::erase_partitions(self, partitions);
+    }
+
+    #[qslot]
     fn run_read_write_operations(&mut self, operations: serde_json::Value) {
         callbacks::device::run_read_write_operations(self, operations);
     }

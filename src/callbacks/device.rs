@@ -47,6 +47,11 @@ pub(crate) enum DeviceCommand {
         log_invoker: QmlMethodInvoker,
         progress_invokers: Vec<QmlMethodInvoker>,
     },
+    ErasePartitions {
+        targets: Vec<PartitionTarget>,
+        log_invoker: QmlMethodInvoker,
+        progress_invokers: Vec<QmlMethodInvoker>,
+    },
     RunReadWriteOperations {
         operations: Vec<RawOperation>,
         log_invoker: QmlMethodInvoker,
@@ -173,16 +178,18 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
                     run_partitions_on_worker(
                         dev,
                         targets,
-                        true,
-                        &directory,
+                        PartitionOperation::Read {
+                            directory: &directory,
+                        },
                         &log_invoker,
                         progress_invokers,
                     );
                 } else {
                     invoke_method!(
                         log_invoker,
-                        "partitionsLoaded",
-                        Vec::<serde_json::Value>::new()
+                        "partitionFinished",
+                        false,
+                        "No device connected".to_string()
                     );
                 }
             }
@@ -195,10 +202,38 @@ fn worker_loop(rx: Receiver<DeviceCommand>) {
                     run_partitions_on_worker(
                         dev,
                         targets,
-                        false,
-                        "",
+                        PartitionOperation::Write,
                         &log_invoker,
                         progress_invokers,
+                    );
+                } else {
+                    invoke_method!(
+                        log_invoker,
+                        "partitionFinished",
+                        false,
+                        "No device connected".to_string()
+                    );
+                }
+            }
+            DeviceCommand::ErasePartitions {
+                targets,
+                log_invoker,
+                progress_invokers,
+            } => {
+                if let Some(dev) = device.as_mut() {
+                    run_partitions_on_worker(
+                        dev,
+                        targets,
+                        PartitionOperation::Erase,
+                        &log_invoker,
+                        progress_invokers,
+                    );
+                } else {
+                    invoke_method!(
+                        log_invoker,
+                        "partitionFinished",
+                        false,
+                        "No device connected".to_string()
                     );
                 }
             }
@@ -573,6 +608,7 @@ pub(crate) struct RawOperation {
     action: String,
     start_address: String,
     end_address: String,
+    #[serde(default)]
     file: String,
 }
 
@@ -645,11 +681,31 @@ fn sanitize_file_name(name: &str) -> String {
         .collect()
 }
 
+enum PartitionOperation<'a> {
+    Read { directory: &'a str },
+    Write,
+    Erase,
+}
+
+// Scales protocol progress callbacks into `(done_bytes, total_bytes)` when the
+// partition byte size is known. XFlash reports `(erased_bytes, part.size)`,
+// whereas XML DA reports `(percent, 100)`.
+fn normalize_erase_progress(done: u64, total: u64, part_size: Option<u64>) -> Option<(u64, u64)> {
+    let sz = part_size.filter(|&s| s > 0)?;
+    if total == 0 {
+        return Some((sz, sz));
+    }
+    if total == sz {
+        return Some((done.min(sz), sz));
+    }
+    let scaled = ((u128::from(done) * u128::from(sz)) / u128::from(total)) as u64;
+    Some((scaled.min(sz), sz))
+}
+
 fn run_partitions_on_worker(
     dev: &mut penumbra_mtk::Device<'static, PortType>,
     targets: Vec<PartitionTarget>,
-    read: bool,
-    directory: &str,
+    operation: PartitionOperation<'_>,
     log_invoker: &QmlMethodInvoker,
     progress_invokers: Vec<QmlMethodInvoker>,
 ) {
@@ -658,7 +714,11 @@ fn run_partitions_on_worker(
         invoke_method!(log_invoker, "partitionLog", msg);
     };
 
-    let verb = if read { "Reading" } else { "Writing" };
+    let verb = match operation {
+        PartitionOperation::Read { .. } => "Reading",
+        PartitionOperation::Write => "Writing",
+        PartitionOperation::Erase => "Erasing",
+    };
     let count = targets.len();
     let mut failures = 0usize;
 
@@ -669,73 +729,107 @@ fn run_partitions_on_worker(
     {
         let name = target.name.clone();
 
-        if read {
-            let file_name = sanitize_file_name(&name);
-            let path = format!("{directory}/{file_name}.img");
-            log(format!("{verb} partition '{name}' -> {path}..."));
+        match operation {
+            PartitionOperation::Read { directory } => {
+                let file_name = sanitize_file_name(&name);
+                let path = format!("{directory}/{file_name}.img");
+                log(format!("{verb} partition '{name}' -> {path}..."));
 
-            let mut file = match std::fs::File::create(&path) {
-                Ok(f) => f,
-                Err(e) => {
-                    log(format!("ERROR: Failed to create {path}: {e}"));
+                let mut file = match std::fs::File::create(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        log(format!("ERROR: Failed to create {path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let n = name.clone();
+                let res = dev.read_partition(&name, &mut file, move |done, total| {
+                    report_progress(&inv, &n, index, count, &pct_cell, done, total);
+                });
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to read '{name}': {e}"));
                     failures += 1;
-                    continue;
+                } else {
+                    log(format!("Finished reading '{name}'."));
                 }
-            };
-
-            let pct_cell = AtomicI64::new(-1);
-            let inv = progress_invoker;
-            let n = name.clone();
-            let res = dev.read_partition(&name, &mut file, move |done, total| {
-                report_progress(&inv, &n, index, count, &pct_cell, done, total);
-            });
-
-            if let Err(e) = res {
-                log(format!("ERROR: Failed to read '{name}': {e}"));
-                failures += 1;
-            } else {
-                log(format!("Finished reading '{name}'."));
             }
-        } else {
-            if target.file.is_empty() {
-                log(format!("ERROR: No file chosen for partition '{name}'."));
-                failures += 1;
-                continue;
+            PartitionOperation::Write => {
+                if target.file.is_empty() {
+                    log(format!("ERROR: No file chosen for partition '{name}'."));
+                    failures += 1;
+                    continue;
+                }
+
+                let src_path = umbrage::file_uri_to_path(&target.file);
+                log(format!("{verb} partition '{name}' <- {src_path}..."));
+
+                let mut file = match std::fs::File::open(&src_path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        log(format!("ERROR: Failed to open {src_path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+
+                let size = match file.metadata() {
+                    Ok(m) => m.len() as u64,
+                    Err(e) => {
+                        log(format!("ERROR: Failed to stat {src_path}: {e}"));
+                        failures += 1;
+                        continue;
+                    }
+                };
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let n = name.clone();
+                let res = dev.write_partition(&name, size, &mut file, move |done, total| {
+                    report_progress(&inv, &n, index, count, &pct_cell, done, total);
+                });
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to write '{name}': {e}"));
+                    failures += 1;
+                } else {
+                    log(format!("Finished writing '{name}'."));
+                }
             }
+            PartitionOperation::Erase => {
+                let part_size = dev.get_partition(&name).map(|p| p.size);
+                log(format!("{verb} partition '{name}'..."));
 
-            let src_path = umbrage::file_uri_to_path(&target.file);
-            log(format!("{verb} partition '{name}' <- {src_path}..."));
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let n = name.clone();
+                let res = dev.erase_partition(&name, move |done, total| {
+                    if let Some((norm_done, norm_total)) =
+                        normalize_erase_progress(done, total, part_size)
+                    {
+                        report_progress(&inv, &n, index, count, &pct_cell, norm_done, norm_total);
+                    } else if let Some(pct) =
+                        compute_transfer_progress(index, count, &pct_cell, done, total)
+                    {
+                        let detail = if total == 100 {
+                            format!("{n}: {}%", done.min(100))
+                        } else {
+                            format!("{n}: {} / {}", format_size(done), format_size(total))
+                        };
+                        invoke_method!(inv, "partitionProgress", detail, pct);
+                    }
+                });
 
-            let mut file = match std::fs::File::open(&src_path) {
-                Ok(f) => f,
-                Err(e) => {
-                    log(format!("ERROR: Failed to open {src_path}: {e}"));
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to erase '{name}': {e}"));
                     failures += 1;
-                    continue;
+                } else {
+                    log(format!("Finished erasing '{name}'."));
                 }
-            };
-
-            let size = match file.metadata() {
-                Ok(m) => m.len() as u64,
-                Err(e) => {
-                    log(format!("ERROR: Failed to stat {src_path}: {e}"));
-                    failures += 1;
-                    continue;
-                }
-            };
-
-            let pct_cell = AtomicI64::new(-1);
-            let inv = progress_invoker;
-            let n = name.clone();
-            let res = dev.write_partition(&name, size, &mut file, move |done, total| {
-                report_progress(&inv, &n, index, count, &pct_cell, done, total);
-            });
-
-            if let Err(e) = res {
-                log(format!("ERROR: Failed to write '{name}': {e}"));
-                failures += 1;
-            } else {
-                log(format!("Finished writing '{name}'."));
             }
         }
     }
@@ -815,15 +909,15 @@ fn run_read_write_operations_on_worker(
         let length = end - start;
         let label = format!("0x{start:x}-0x{end:x}");
 
-        if op.file.trim().is_empty() {
-            log(format!("ERROR: No file specified for {label}."));
-            failures += 1;
-            continue;
-        }
-        let path = umbrage::file_uri_to_path(&op.file);
-
         match op.action.as_str() {
             "read" => {
+                if op.file.trim().is_empty() {
+                    log(format!("ERROR: No file specified for {label}."));
+                    failures += 1;
+                    continue;
+                }
+                let path = umbrage::file_uri_to_path(&op.file);
+
                 log(format!(
                     "Reading {label} ({}) -> {path}...",
                     format_size(length)
@@ -876,6 +970,13 @@ fn run_read_write_operations_on_worker(
                 }
             }
             "write" => {
+                if op.file.trim().is_empty() {
+                    log(format!("ERROR: No file specified for {label}."));
+                    failures += 1;
+                    continue;
+                }
+                let path = umbrage::file_uri_to_path(&op.file);
+
                 log(format!(
                     "Writing {label} ({}) <- {path}...",
                     format_size(length)
@@ -939,6 +1040,39 @@ fn run_read_write_operations_on_worker(
                     failures += 1;
                 } else {
                     log(format!("Finished writing {label} <- {path}."));
+                }
+            }
+            "erase" => {
+                log(format!("Erasing {label} ({})...", format_size(length)));
+
+                let pct_cell = AtomicI64::new(-1);
+                let inv = progress_invoker;
+                let lbl = label.clone();
+                let res = dev.erase_offset(start, length, user_section, move |done, total| {
+                    let (norm_done, norm_total) =
+                        normalize_erase_progress(done, total, Some(length))
+                            .unwrap_or((done, total));
+                    if let Some(pct) =
+                        compute_transfer_progress(index, count, &pct_cell, norm_done, norm_total)
+                    {
+                        invoke_method!(
+                            inv,
+                            "readWriteProgress",
+                            format!(
+                                "ERASE {lbl}: {} / {}",
+                                format_size(norm_done),
+                                format_size(norm_total)
+                            ),
+                            pct
+                        );
+                    }
+                });
+
+                if let Err(e) = res {
+                    log(format!("ERROR: Failed to erase {label}: {e}"));
+                    failures += 1;
+                } else {
+                    log(format!("Finished erasing {label}."));
                 }
             }
             other => {
@@ -1221,27 +1355,36 @@ pub fn set_bootloader_lock(state: &mut AppState, unlock: bool) {
     let _ = tx.send(DeviceCommand::SetBootloaderLock { unlock, invoker });
 }
 
-pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, directory: String) {
+fn dispatch_partition_command(
+    state: &mut AppState,
+    partitions: serde_json::Value,
+    build_cmd: impl FnOnce(
+        Vec<PartitionTarget>,
+        QmlMethodInvoker,
+        Vec<QmlMethodInvoker>,
+    ) -> DeviceCommand,
+) {
     let targets: Vec<PartitionTarget> = match serde_json::from_value(partitions) {
         Ok(t) => t,
         Err(e) => {
-            state.partition_progress(format!("ERROR: Failed to parse partitions: {e}"), -1);
-            state.append_log(format!("ERROR: Failed to parse partitions: {e}"));
+            let msg = format!("ERROR: Failed to parse partitions: {e}");
+            state.append_log(msg.clone());
+            state.partition_finished(false, msg);
             return;
         }
     };
 
-    let directory = umbrage::file_uri_to_path(&directory);
-
     if !state.connected {
-        state.partition_progress("ERROR: No device connected".to_string(), -1);
-        state.append_log("ERROR: No device connected".to_string());
+        let msg = "ERROR: No device connected".to_string();
+        state.append_log(msg.clone());
+        state.partition_finished(false, msg);
         return;
     }
 
     if targets.is_empty() {
-        state.partition_progress("ERROR: No partitions selected".to_string(), -1);
-        state.append_log("ERROR: No partitions selected".to_string());
+        let msg = "ERROR: No partitions selected".to_string();
+        state.append_log(msg.clone());
+        state.partition_finished(false, msg);
         return;
     }
 
@@ -1252,56 +1395,58 @@ pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, dire
 
     let tx = { state.device_tx.lock().unwrap().clone() };
     let Some(tx) = tx else {
-        state.partition_progress("ERROR: No device connection available".to_string(), -1);
+        let msg = "ERROR: No device connection available".to_string();
+        state.append_log(msg.clone());
+        state.partition_finished(false, msg);
         return;
     };
 
-    let _ = tx.send(DeviceCommand::ReadPartitions {
-        targets,
-        directory,
-        log_invoker,
-        progress_invokers,
-    });
+    if tx
+        .send(build_cmd(targets, log_invoker, progress_invokers))
+        .is_err()
+    {
+        let msg = "ERROR: Device worker channel disconnected".to_string();
+        state.append_log(msg.clone());
+        state.partition_finished(false, msg);
+    }
+}
+
+pub fn read_partitions(state: &mut AppState, partitions: serde_json::Value, directory: String) {
+    let directory = umbrage::file_uri_to_path(&directory);
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::ReadPartitions {
+            targets,
+            directory,
+            log_invoker,
+            progress_invokers,
+        },
+    );
 }
 
 pub fn write_partitions(state: &mut AppState, partitions: serde_json::Value) {
-    let targets: Vec<PartitionTarget> = match serde_json::from_value(partitions) {
-        Ok(t) => t,
-        Err(e) => {
-            state.partition_progress(format!("ERROR: Failed to parse partitions: {e}"), -1);
-            state.append_log(format!("ERROR: Failed to parse partitions: {e}"));
-            return;
-        }
-    };
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::WritePartitions {
+            targets,
+            log_invoker,
+            progress_invokers,
+        },
+    );
+}
 
-    if !state.connected {
-        state.partition_progress("ERROR: No device connected".to_string(), -1);
-        state.append_log("ERROR: No device connected".to_string());
-        return;
-    }
-
-    if targets.is_empty() {
-        state.partition_progress("ERROR: No partitions selected".to_string(), -1);
-        state.append_log("ERROR: No partitions selected".to_string());
-        return;
-    }
-
-    let log_invoker = state.get_qml_method_invoker();
-    let progress_invokers: Vec<QmlMethodInvoker> = (0..targets.len())
-        .map(|_| state.get_qml_method_invoker())
-        .collect();
-
-    let tx = { state.device_tx.lock().unwrap().clone() };
-    let Some(tx) = tx else {
-        state.partition_progress("ERROR: No device connection available".to_string(), -1);
-        return;
-    };
-
-    let _ = tx.send(DeviceCommand::WritePartitions {
-        targets,
-        log_invoker,
-        progress_invokers,
-    });
+pub fn erase_partitions(state: &mut AppState, partitions: serde_json::Value) {
+    dispatch_partition_command(
+        state,
+        partitions,
+        |targets, log_invoker, progress_invokers| DeviceCommand::ErasePartitions {
+            targets,
+            log_invoker,
+            progress_invokers,
+        },
+    );
 }
 
 pub fn run_read_write_operations(state: &mut AppState, operations: serde_json::Value) {
@@ -1552,4 +1697,87 @@ fn is_mtk_device_present(ctx: &rusb::Context) -> bool {
                 .any(|&(vid, pid, _)| desc.vendor_id() == vid && desc.product_id() == pid)
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_transfer_progress, normalize_erase_progress};
+    use std::sync::atomic::AtomicI64;
+
+    #[test]
+    fn normalize_erase_progress_keeps_xflash_byte_counts() {
+        assert_eq!(
+            normalize_erase_progress(512, 1024, Some(1024)),
+            Some((512, 1024))
+        );
+        assert_eq!(
+            normalize_erase_progress(2048, 1024, Some(1024)),
+            Some((1024, 1024))
+        );
+    }
+
+    #[test]
+    fn normalize_erase_progress_scales_xml_percentages_to_bytes() {
+        let four_gib = 4 * 1024 * 1024 * 1024;
+        assert_eq!(
+            normalize_erase_progress(50, 100, Some(four_gib)),
+            Some((four_gib / 2, four_gib))
+        );
+        assert_eq!(
+            normalize_erase_progress(120, 100, Some(four_gib)),
+            Some((four_gib, four_gib))
+        );
+    }
+
+    #[test]
+    fn normalize_erase_progress_handles_zero_and_missing_size() {
+        assert_eq!(normalize_erase_progress(0, 0, Some(4096)), Some((4096, 4096)));
+        assert_eq!(normalize_erase_progress(50, 100, None), None);
+        assert_eq!(normalize_erase_progress(50, 100, Some(0)), None);
+    }
+
+    #[test]
+    fn compute_transfer_progress_tracks_batch_and_deduplicates_percent() {
+        let pct_cell = AtomicI64::new(-1);
+        assert_eq!(compute_transfer_progress(0, 2, &pct_cell, 0, 100), Some(0));
+        assert_eq!(compute_transfer_progress(0, 2, &pct_cell, 0, 100), None);
+        assert_eq!(
+            compute_transfer_progress(0, 2, &pct_cell, 50, 100),
+            Some(25)
+        );
+        assert_eq!(
+            compute_transfer_progress(1, 2, &pct_cell, 50, 100),
+            Some(75)
+        );
+        assert_eq!(
+            compute_transfer_progress(1, 2, &pct_cell, 100, 100),
+            Some(100)
+        );
+    }
+
+    #[test]
+    fn raw_operation_deserializes_erase_without_file() {
+        let with_empty: super::RawOperation = serde_json::from_value(serde_json::json!({
+            "action": "erase",
+            "startAddress": "0x0",
+            "endAddress": "0x1000",
+            "file": ""
+        }))
+        .unwrap();
+        assert_eq!(with_empty.action, "erase");
+        assert_eq!(with_empty.start_address, "0x0");
+        assert_eq!(with_empty.end_address, "0x1000");
+        assert_eq!(with_empty.file, "");
+
+        let omitted: super::RawOperation = serde_json::from_value(serde_json::json!({
+            "action": "erase",
+            "startAddress": "0x2000",
+            "endAddress": "0x4000"
+        }))
+        .unwrap();
+        assert_eq!(omitted.action, "erase");
+        assert_eq!(omitted.start_address, "0x2000");
+        assert_eq!(omitted.end_address, "0x4000");
+        assert_eq!(omitted.file, "");
+    }
 }

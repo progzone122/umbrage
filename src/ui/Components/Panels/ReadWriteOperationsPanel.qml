@@ -8,7 +8,7 @@ import UmbrageKit 1.0
 
 // Right-hand panel showing queued raw address read/write operations.
 // The caller supplies `operations` as an array of:
-// { action: "read" | "write", startAddress, endAddress, file }
+// { action: "read" | "write" | "erase", startAddress, endAddress, file }
 Item {
     id: root
 
@@ -155,11 +155,11 @@ Item {
                                         Layout.alignment: Qt.AlignVCenter
 
                                         radius: 6
-                                        color: modelData.action === "write" ? Styles.badgeWrite : Styles.badgeRead
+                                        color: modelData.action === "write" ? Styles.badgeWrite : modelData.action === "erase" ? Styles.badgeErase : Styles.badgeRead
 
                                         Text {
                                             anchors.centerIn: parent
-                                            text: modelData.action === "write" ? qsTr("WRITE") : qsTr("READ")
+                                            text: modelData.action === "write" ? qsTr("WRITE") : modelData.action === "erase" ? qsTr("ERASE") : qsTr("READ")
                                             color: Styles.surfaceForeground
                                             font.pixelSize: 11
                                             font.weight: 700
@@ -184,7 +184,7 @@ Item {
 
                                         Label {
                                             Layout.fillWidth: true
-                                            visible: modelData.file !== undefined && modelData.file !== ""
+                                            visible: modelData.action !== "erase" && modelData.file !== undefined && modelData.file !== ""
                                             text: modelData.file ? ((modelData.action === "write" ? "← " : "→ ") + Utils.stripFileScheme(modelData.file)) : ""
                                             color: Qt.lighter(Styles.surfaceForeground, 0.7)
                                             font.pixelSize: 12
