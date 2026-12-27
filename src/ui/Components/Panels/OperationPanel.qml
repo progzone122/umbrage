@@ -51,7 +51,7 @@ Item {
         return false;
     }
 
-    // An NVRAM or modem calibration partition is checked during erase.
+    // An NVRAM or modem calibration partition is checked during write or erase (read never warns).
     readonly property bool warningCalibration: {
         if (root.isRead)
             return false;
@@ -169,10 +169,10 @@ Item {
                     title: qsTr("High level of risk")
                     description: {
                         if (root.hasUnacknowledgedHardBrick && root.hasUnacknowledgedCalibration)
-                            return qsTr("Selecting these partitions for erasing may permanently wipe IMEI and modem calibration data, and cause your device to become HARD BRICKED with no possibility of recovery.");
+                            return root.isErase ? qsTr("Selecting these partitions for erasing may permanently wipe IMEI and modem calibration data, and cause your device to become HARD BRICKED with no possibility of recovery.") : qsTr("Selecting these partitions for flashing may permanently overwrite IMEI and modem calibration data, and cause your device to become HARD BRICKED with no possibility of recovery.");
                         if (root.hasUnacknowledgedHardBrick)
                             return root.isErase ? qsTr("Selecting these partitions for erasing may cause your device to become HARD BRICKED, with no possibility of recovery.") : qsTr("Selecting these partitions for flashing may cause your device to become HARD BRICKED, with no possibility of recovery.");
-                        return qsTr("Erasing NVRAM or calibration partitions will permanently wipe your IMEI, MAC addresses, and modem calibration data unless you have a backup.");
+                        return root.isErase ? qsTr("Erasing NVRAM or calibration partitions will permanently wipe your IMEI, MAC addresses, and modem calibration data unless you have a backup.") : qsTr("Flashing NVRAM or calibration partitions may permanently overwrite your IMEI, MAC addresses, and modem calibration data unless you have a backup.");
                     }
                     actionText: qsTr("I am sure of what I am doing")
 
