@@ -72,7 +72,7 @@ jobs:
           docker compose run --rm appimage --test --smoke-test
 
       - name: Upload Linux AppImage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-appimage
           path: dist/Umbrage-${{ needs.metadata.outputs.version }}-x86_64.AppImage
@@ -121,7 +121,7 @@ jobs:
           RCC: ${{ env.QT_ROOT_DIR }}/libexec/rcc
 
       - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-arm64-dmg
           path: dist/Umbrage-${{ needs.metadata.outputs.version }}-macos-arm64.dmg
@@ -143,7 +143,7 @@ jobs:
           docker compose run --rm windows
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
           path: |
